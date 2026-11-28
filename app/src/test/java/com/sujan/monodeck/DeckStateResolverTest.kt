@@ -106,4 +106,21 @@ class DeckStateResolverTest {
         assertTrue(DeckStateResolver.isCompactLayout(LayoutMode.COMPACT, 180))
         assertFalse(DeckStateResolver.isCompactLayout(LayoutMode.FULL, 52))
     }
+
+    @Test
+    fun playingDockShowsAutomaticallyOnBluetoothOrWhenAlwaysEnabled() {
+        val btConnected = AudioDeviceState(isExternalAudioConnected = true, deviceLabel = "BT AUDIO")
+        val noBt = AudioDeviceState(isExternalAudioConnected = false)
+
+        val defaultCfg = DeckConfig()
+        assertTrue(DeckStateResolver.shouldShowPlayingDock(defaultCfg, btConnected, compact = false, hasApps = true))
+        assertFalse(DeckStateResolver.shouldShowPlayingDock(defaultCfg, noBt, compact = false, hasApps = true))
+        assertFalse(DeckStateResolver.shouldShowPlayingDock(defaultCfg, btConnected, compact = true, hasApps = true))
+
+        val alwaysCfg = DeckConfig(playingDockMode = com.sujan.monodeck.data.PlayingDockMode.ALWAYS)
+        assertTrue(DeckStateResolver.shouldShowPlayingDock(alwaysCfg, noBt, compact = false, hasApps = true))
+
+        val separateCfg = DeckConfig(playingDockMode = com.sujan.monodeck.data.PlayingDockMode.SEPARATE)
+        assertFalse(DeckStateResolver.shouldShowPlayingDock(separateCfg, btConnected, compact = false, hasApps = true))
+    }
 }

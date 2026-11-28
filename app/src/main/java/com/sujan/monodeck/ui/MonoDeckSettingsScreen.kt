@@ -19,8 +19,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -87,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.sujan.monodeck.data.AppDisplayStyle
 import com.sujan.monodeck.data.AsciiArtStyle
 import com.sujan.monodeck.data.AsciiColorMode
 import com.sujan.monodeck.data.AsciiDetailLevel
@@ -103,11 +105,14 @@ import com.sujan.monodeck.data.MediaSnapshot
 import com.sujan.monodeck.data.MusicAppInfo
 import com.sujan.monodeck.data.MusicAppRepository
 import com.sujan.monodeck.data.PauseTimeout
+import com.sujan.monodeck.data.PlayingDockMode
 import com.sujan.monodeck.data.ResolvedDeckMode
 import com.sujan.monodeck.data.ThemeMode
 import com.sujan.monodeck.media.MediaMonitorService
 import com.sujan.monodeck.render.AsciiWidgetRenderer
 import com.sujan.monodeck.widget.MonoDeckWidgetProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private enum class PreviewTab(val label: String) {
@@ -116,7 +121,7 @@ private enum class PreviewTab(val label: String) {
     IDLE("Idle")
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MonoDeckSettingsScreen(
     isWidgetConfigureFlow: Boolean,
@@ -131,18 +136,22 @@ fun MonoDeckSettingsScreen(
     var hasNotificationAccess by remember {
         mutableStateOf(MediaMonitorService.isNotificationAccessEnabled(context))
     }
-    var allApps by remember { mutableStateOf(appRepo.getAllLaunchableApps()) }
+    var allApps by remember { mutableStateOf<List<MusicAppInfo>>(emptyList()) }
     var showAppPickerDialog by remember { mutableStateOf(false) }
 
     var previewTab by remember { mutableStateOf(PreviewTab.PLAYING) }
     var previewCompact by remember { mutableStateOf(false) }
+    var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
 
-    // Refresh permission status whenever user returns from Android Notification Access settings
+    // Load installed apps off the main thread so startup & scrolling stay 120fps smooth
+    LaunchedEffect(Unit) {
+        allApps = withContext(Dispatchers.IO) { appRepo.getAllLaunchableApps() }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationAccess = MediaMonitorService.isNotificationAccessEnabled(context)
-                allApps = appRepo.getAllLaunchableApps()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -156,58 +165,76 @@ fun MonoDeckSettingsScreen(
         MonoDeckWidgetProvider.updateAllWidgets(context)
     }
 
-    val selectedApps = remember(config, allApps) {
-        appRepo.getSelectedMusicApps(config)
+    val selectedApps = remember(config.pinnedPackages, config.hasCustomizedApps, config.maxAppsShown, allApps) {
+        if (allApps.isEmpty()) emptyList()
+        else if (config.hasCustomizedApps) {
+            val byPkg = allApps.associateBy { it.packageName }
+            config.pinnedPackages.mapNotNull { byPkg[it] }.take(config.maxAppsShown)
+        } else {
+            val detected = allApps.filter { it.isDetectedAudioApp }
+            (if (detected.isNotEmpty()) detected else allApps).take(config.maxAppsShown)
+        }
     }
 
     val sampleArt = remember { createSampleAlbumArt() }
-    val previewBitmap = remember(config, previewTab, previewCompact, selectedApps, hasNotificationAccess) {
-        val effectiveCompact = when (config.layoutMode) {
-            LayoutMode.COMPACT -> true
-            LayoutMode.FULL -> false
-            LayoutMode.AUTO -> previewCompact
-        }
-        val mode = when (previewTab) {
-            PreviewTab.PLAYING -> ResolvedDeckMode.NOW_PLAYING
-            PreviewTab.APPS -> ResolvedDeckMode.MUSIC_APPS
-            PreviewTab.IDLE -> when (config.idleMode) {
-                IdleMode.ALWAYS_APPS -> ResolvedDeckMode.MUSIC_APPS
-                IdleMode.MINIMAL_IDLE -> ResolvedDeckMode.IDLE_MINIMAL
-                IdleMode.STEALTH -> ResolvedDeckMode.IDLE_STEALTH
-            }
-        }
-        val liveMedia = DeckRuntimeStore.currentMedia
-        val demoMedia = liveMedia ?: MediaSnapshot(
-            packageName = "com.spotify.music",
-            appLabel = "Spotify",
-            title = "Midnight City",
-            artist = "M83 · Hurry Up, We're Dreaming",
-            isPlaying = true,
-            positionMs = 134_000L,
-            durationMs = 243_000L,
-            albumArt = sampleArt
-        )
-        val previewApps = selectedApps.ifEmpty {
-            listOf(
-                MusicAppInfo("demo.spotify", "Spotify", true),
-                MusicAppInfo("demo.ytm", "YT Music", true),
-                MusicAppInfo("demo.pocket", "Pocket", true),
-                MusicAppInfo("demo.vlc", "VLC", true)
-            )
-        }
 
-        AsciiWidgetRenderer.render(
-            context = context,
-            config = config,
-            mode = mode,
-            compact = effectiveCompact,
-            widthDp = 320,
-            heightDp = if (effectiveCompact) 66 else 148,
-            media = demoMedia,
-            apps = previewApps,
-            audioDevice = AudioDeviceState(isExternalAudioConnected = true, deviceLabel = "HEADPHONES"),
-            hasNotificationAccess = hasNotificationAccess
-        )
+    // Render live widget preview asynchronously on Dispatchers.Default to keep UI scrolling silky
+    LaunchedEffect(config, previewTab, previewCompact, selectedApps, hasNotificationAccess) {
+        val rendered = withContext(Dispatchers.Default) {
+            val effectiveCompact = when (config.layoutMode) {
+                LayoutMode.COMPACT -> true
+                LayoutMode.FULL -> false
+                LayoutMode.AUTO -> previewCompact
+            }
+            val mode = when (previewTab) {
+                PreviewTab.PLAYING -> ResolvedDeckMode.NOW_PLAYING
+                PreviewTab.APPS -> ResolvedDeckMode.MUSIC_APPS
+                PreviewTab.IDLE -> when (config.idleMode) {
+                    IdleMode.ALWAYS_APPS -> ResolvedDeckMode.MUSIC_APPS
+                    IdleMode.MINIMAL_IDLE -> ResolvedDeckMode.IDLE_MINIMAL
+                    IdleMode.STEALTH -> ResolvedDeckMode.IDLE_STEALTH
+                }
+            }
+            val liveMedia = DeckRuntimeStore.currentMedia
+            val demoMedia = liveMedia ?: MediaSnapshot(
+                packageName = "com.spotify.music",
+                appLabel = "Spotify",
+                title = "Midnight City",
+                artist = "M83 · Hurry Up, We're Dreaming",
+                isPlaying = true,
+                positionMs = 134_000L,
+                durationMs = 243_000L,
+                albumArt = sampleArt
+            )
+            val previewApps = selectedApps.ifEmpty {
+                listOf(
+                    MusicAppInfo("demo.spotify", "Spotify", true),
+                    MusicAppInfo("demo.ytm", "YT Music", true),
+                    MusicAppInfo("demo.pocket", "Pocket", true),
+                    MusicAppInfo("demo.vlc", "VLC", true)
+                )
+            }
+
+            AsciiWidgetRenderer.render(
+                context = context,
+                config = config,
+                mode = mode,
+                compact = effectiveCompact,
+                widthDp = 320,
+                heightDp = if (effectiveCompact) 66 else 148,
+                media = demoMedia,
+                apps = previewApps,
+                audioDevice = AudioDeviceState(isExternalAudioConnected = true, deviceLabel = "BT AUDIO"),
+                hasNotificationAccess = hasNotificationAccess
+            ).asImageBitmap()
+        }
+        previewImage = rendered
+    }
+
+    val effectiveCompactPreview = when (config.layoutMode) {
+        LayoutMode.COMPACT -> true
+        LayoutMode.FULL -> false
+        LayoutMode.AUTO -> previewCompact
     }
 
     Scaffold(
@@ -243,11 +270,11 @@ fun MonoDeckSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Live Interactive Preview Card
-            item {
+            // 1. Live Interactive Preview
+            item(key = "preview") {
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -255,8 +282,8 @@ fun MonoDeckSettingsScreen(
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -282,7 +309,6 @@ fun MonoDeckSettingsScreen(
                             }
                         }
 
-                        // Simulated wallpaper backdrop so translucent & transparent wireframe modes pop
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -296,44 +322,40 @@ fun MonoDeckSettingsScreen(
                                         )
                                     )
                                 )
-                                .padding(14.dp),
+                                .padding(12.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            val effectiveCompact = when (config.layoutMode) {
-                                LayoutMode.COMPACT -> true
-                                LayoutMode.FULL -> false
-                                LayoutMode.AUTO -> previewCompact
-                            }
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = "Live MonoDeck widget preview",
-                                contentScale = ContentScale.FillBounds,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(if (effectiveCompact) 66.dp else 148.dp)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PreviewTab.entries.forEach { tab ->
-                                FilterChip(
-                                    selected = previewTab == tab,
-                                    onClick = { previewTab = tab },
-                                    label = { Text(tab.label) }
+                            val img = previewImage
+                            if (img != null) {
+                                Image(
+                                    bitmap = img,
+                                    contentDescription = "Live MonoDeck widget preview",
+                                    contentScale = ContentScale.FillBounds,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(if (effectiveCompactPreview) 66.dp else 148.dp)
+                                )
+                            } else {
+                                Spacer(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(if (effectiveCompactPreview) 66.dp else 148.dp)
                                 )
                             }
                         }
+
+                        ChipRow(
+                            items = PreviewTab.entries,
+                            selected = previewTab,
+                            label = { it.label },
+                            onSelect = { previewTab = it }
+                        )
                     }
                 }
             }
 
             // 2. Setup & Pin Widget Card
-            item {
+            item(key = "setup") {
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = if (hasNotificationAccess) {
@@ -345,7 +367,7 @@ fun MonoDeckSettingsScreen(
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
@@ -363,11 +385,7 @@ fun MonoDeckSettingsScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (hasNotificationAccess) {
-                                        "Media Access Active ✓"
-                                    } else {
-                                        "Notification Access Required"
-                                    },
+                                    text = if (hasNotificationAccess) "Media Access Active ✓" else "Notification Access Required",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (hasNotificationAccess) {
                                         MaterialTheme.colorScheme.onSurface
@@ -377,9 +395,9 @@ fun MonoDeckSettingsScreen(
                                 )
                                 Text(
                                     text = if (hasNotificationAccess) {
-                                        "MonoDeck can read all active music sessions & control playback."
+                                        "MonoDeck reads active media sessions & headphone audio."
                                     } else {
-                                        "Enable Notification Access for MonoDeck so it can control Spotify, YT Music, podcasts, and more."
+                                        "Enable Notification Access for universal media controls."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (hasNotificationAccess) {
@@ -432,86 +450,105 @@ fun MonoDeckSettingsScreen(
                 }
             }
 
-            // 3. Music & Audio Apps Section
-            item {
-                SettingsSectionCard(title = "MUSIC & AUDIO APPS") {
+            // 3. Music & Audio Apps Section (flat LazyColumn items for zero jank)
+            item(key = "section_apps") {
+                SectionHeader("MUSIC & AUDIO APPS")
+            }
+
+            item(key = "app_display_style") {
+                OptionCard {
+                    OptionLabel("App Button Style in Widget")
+                    ChipRow(
+                        items = AppDisplayStyle.entries,
+                        selected = config.appDisplayStyle,
+                        label = { it.label },
+                        onSelect = { style -> updateConfig { it.copy(appDisplayStyle = style) } }
+                    )
+
+                    OptionLabel("Apps Dock While Playing (4×2)")
+                    ChipRow(
+                        items = PlayingDockMode.entries,
+                        selected = config.playingDockMode,
+                        label = { it.label },
+                        onSelect = { dock -> updateConfig { it.copy(playingDockMode = dock) } }
+                    )
                     Text(
-                        text = if (config.hasCustomizedApps) {
-                            "Custom pinned order (${selectedApps.size} active)"
-                        } else {
-                            "Auto-detected installed audio apps (${selectedApps.size} shown)"
-                        },
+                        text = config.playingDockMode.description,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
 
-                    selectedApps.forEachIndexed { idx, app ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.MusicNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "[${app.label.uppercase()}]",
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = {
-                                    val list = selectedApps.map { it.packageName }.toMutableList()
-                                    if (idx > 0) {
-                                        val tmp = list[idx - 1]
-                                        list[idx - 1] = list[idx]
-                                        list[idx] = tmp
-                                        updateConfig { it.copy(pinnedPackages = list, hasCustomizedApps = true) }
-                                    }
-                                },
-                                enabled = idx > 0,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
+            itemsIndexed(selectedApps, key = { _, app -> "pinned_${app.packageName}" }) { idx, app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = app.label,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            val list = selectedApps.map { it.packageName }.toMutableList()
+                            if (idx > 0) {
+                                val tmp = list[idx - 1]
+                                list[idx - 1] = list[idx]
+                                list[idx] = tmp
+                                updateConfig { it.copy(pinnedPackages = list, hasCustomizedApps = true) }
                             }
-                            IconButton(
-                                onClick = {
-                                    val list = selectedApps.map { it.packageName }.toMutableList()
-                                    if (idx < list.lastIndex) {
-                                        val tmp = list[idx + 1]
-                                        list[idx + 1] = list[idx]
-                                        list[idx] = tmp
-                                        updateConfig { it.copy(pinnedPackages = list, hasCustomizedApps = true) }
-                                    }
-                                },
-                                enabled = idx < selectedApps.lastIndex,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
-                            }
-                            IconButton(
-                                onClick = {
-                                    val list = selectedApps.map { it.packageName }.toMutableList()
-                                    list.removeAt(idx)
-                                    updateConfig { it.copy(pinnedPackages = list, hasCustomizedApps = true) }
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
-                            }
-                        }
+                        },
+                        enabled = idx > 0,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(16.dp))
                     }
+                    IconButton(
+                        onClick = {
+                            val list = selectedApps.map { it.packageName }.toMutableList()
+                            if (idx < list.lastIndex) {
+                                val tmp = list[idx + 1]
+                                list[idx + 1] = list[idx]
+                                list[idx] = tmp
+                                updateConfig { it.copy(pinnedPackages = list, hasCustomizedApps = true) }
+                            }
+                        },
+                        enabled = idx < selectedApps.lastIndex,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            val list = selectedApps.map { it.packageName }.toMutableList()
+                            list.removeAt(idx)
+                            updateConfig { it.copy(pinnedPackages = list, hasCustomizedApps = true) }
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
 
+            item(key = "apps_controls") {
+                OptionCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -535,9 +572,8 @@ fun MonoDeckSettingsScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Max apps on widget: ${config.maxAppsShown}",
+                        text = "Max apps shown: ${config.maxAppsShown}",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace
                     )
@@ -552,69 +588,60 @@ fun MonoDeckSettingsScreen(
                 }
             }
 
-            // 4. Layout & ASCII Style Section
-            item {
-                SettingsSectionCard(title = "ASCII & LAYOUT DESIGN") {
-                    OptionLabel("Layout Size Mode")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LayoutMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = config.layoutMode == mode,
-                                onClick = { updateConfig { it.copy(layoutMode = mode) } },
-                                label = { Text(mode.label) }
-                            )
-                        }
-                    }
+            // 4. ASCII & Layout Options
+            item(key = "section_ascii") {
+                SectionHeader("ASCII & LAYOUT DESIGN")
+            }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            item(key = "layout_and_art") {
+                OptionCard {
+                    OptionLabel("Layout Size Mode")
+                    ChipRow(
+                        items = LayoutMode.entries,
+                        selected = config.layoutMode,
+                        label = { it.label },
+                        onSelect = { mode -> updateConfig { it.copy(layoutMode = mode) } }
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
                     OptionLabel("ASCII Album Art Style")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AsciiArtStyle.entries.forEach { style ->
-                            FilterChip(
-                                selected = config.asciiArtStyle == style,
-                                onClick = { updateConfig { it.copy(asciiArtStyle = style) } },
-                                label = { Text("${style.label} (${style.previewSample})") }
-                            )
-                        }
-                    }
+                    ChipRow(
+                        items = AsciiArtStyle.entries,
+                        selected = config.asciiArtStyle,
+                        label = { "${it.label} (${it.previewSample})" },
+                        onSelect = { style -> updateConfig { it.copy(asciiArtStyle = style) } }
+                    )
 
                     if (config.asciiArtStyle != AsciiArtStyle.HIDDEN) {
                         OptionLabel("ASCII Art Resolution")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AsciiDetailLevel.entries.forEach { level ->
-                                FilterChip(
-                                    selected = config.asciiDetailLevel == level,
-                                    onClick = { updateConfig { it.copy(asciiDetailLevel = level) } },
-                                    label = { Text(level.label) }
-                                )
-                            }
-                        }
+                        ChipRow(
+                            items = AsciiDetailLevel.entries,
+                            selected = config.asciiDetailLevel,
+                            label = { it.label },
+                            onSelect = { lvl -> updateConfig { it.copy(asciiDetailLevel = lvl) } }
+                        )
 
                         OptionLabel("ASCII Art Color")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AsciiColorMode.entries.forEach { colorMode ->
-                                FilterChip(
-                                    selected = config.asciiColorMode == colorMode,
-                                    onClick = { updateConfig { it.copy(asciiColorMode = colorMode) } },
-                                    label = { Text(colorMode.label) }
-                                )
-                            }
-                        }
+                        ChipRow(
+                            items = AsciiColorMode.entries,
+                            selected = config.asciiColorMode,
+                            label = { it.label },
+                            onSelect = { cm -> updateConfig { it.copy(asciiColorMode = cm) } }
+                        )
                     }
+                }
+            }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
+            item(key = "borders_and_progress") {
+                OptionCard {
                     OptionLabel("Border Frame Characters")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BorderStyle.entries.forEach { border ->
-                            FilterChip(
-                                selected = config.borderStyle == border,
-                                onClick = { updateConfig { it.copy(borderStyle = border) } },
-                                label = { Text("${border.tl}${border.h}${border.tr} ${border.label}", fontFamily = FontFamily.Monospace) }
-                            )
-                        }
-                    }
+                    ChipRow(
+                        items = BorderStyle.entries,
+                        selected = config.borderStyle,
+                        label = { "${it.tl}${it.h}${it.tr} ${it.label}" },
+                        onSelect = { b -> updateConfig { it.copy(borderStyle = b) } }
+                    )
 
                     SwitchRow(
                         title = "ASCII Progress Bar",
@@ -625,99 +652,98 @@ fun MonoDeckSettingsScreen(
                 }
             }
 
-            // 5. Material You Colors & Surface Section
-            item {
-                SettingsSectionCard(title = "MATERIAL YOU & SURFACE") {
+            // 5. Material You & Surface
+            item(key = "section_theme") {
+                SectionHeader("MATERIAL YOU & SURFACE")
+            }
+
+            item(key = "theme_options") {
+                OptionCard {
                     OptionLabel("Color Source")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ColorSource.entries.forEach { src ->
-                            FilterChip(
-                                selected = config.colorSource == src,
-                                onClick = { updateConfig { it.copy(colorSource = src) } },
-                                label = { Text(src.label) }
-                            )
-                        }
-                    }
+                    ChipRow(
+                        items = ColorSource.entries,
+                        selected = config.colorSource,
+                        label = { it.label },
+                        onSelect = { src -> updateConfig { it.copy(colorSource = src) } }
+                    )
 
                     OptionLabel("Theme Polarity")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ThemeMode.entries.forEach { tm ->
-                            FilterChip(
-                                selected = config.themeMode == tm,
-                                onClick = { updateConfig { it.copy(themeMode = tm) } },
-                                label = { Text(tm.label) }
-                            )
-                        }
-                    }
+                    ChipRow(
+                        items = ThemeMode.entries,
+                        selected = config.themeMode,
+                        label = { it.label },
+                        onSelect = { tm -> updateConfig { it.copy(themeMode = tm) } }
+                    )
 
                     OptionLabel("Widget Background")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BackgroundStyle.entries.forEach { bg ->
-                            FilterChip(
-                                selected = config.backgroundStyle == bg,
-                                onClick = { updateConfig { it.copy(backgroundStyle = bg) } },
-                                label = { Text(bg.label) }
-                            )
+                    ChipRow(
+                        items = BackgroundStyle.entries,
+                        selected = config.backgroundStyle,
+                        label = { it.label },
+                        onSelect = { bg -> updateConfig { it.copy(backgroundStyle = bg) } }
+                    )
+                }
+            }
+
+            // 6. Contextual Behavior
+            item(key = "section_behavior") {
+                SectionHeader("CONTEXTUAL BEHAVIOR")
+            }
+
+            item(key = "idle_modes") {
+                OptionCard {
+                    OptionLabel("Idle State (When Nothing Plays)")
+                    IdleMode.entries.forEach { idle ->
+                        val selected = config.idleMode == idle
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { updateConfig { it.copy(idleMode = idle) } }
+                                .border(
+                                    width = if (selected) 1.5.dp else 0.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = idle.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = idle.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // 6. Contextual Niagara-Style Behavior Section
-            item {
-                SettingsSectionCard(title = "CONTEXTUAL BEHAVIOR") {
-                    OptionLabel("Idle State (When Nothing Plays)")
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IdleMode.entries.forEach { idle ->
-                            val selected = config.idleMode == idle
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { updateConfig { it.copy(idleMode = idle) } }
-                                    .border(
-                                        width = if (selected) 1.5.dp else 0.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = idle.label,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = idle.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (selected) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
+            item(key = "headphone_timeout") {
+                OptionCard {
                     SwitchRow(
-                        title = "Auto-Surface on Headphones",
+                        title = "Auto-Surface on Headphones / BT",
                         subtitle = "Reveal Music Apps automatically when wired, USB, or Bluetooth audio connects",
                         checked = config.autoSurfaceOnHeadphones,
                         onCheckedChange = { checked ->
@@ -726,19 +752,16 @@ fun MonoDeckSettingsScreen(
                     )
 
                     OptionLabel("Hide Paused Player After")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PauseTimeout.entries.forEach { timeout ->
-                            FilterChip(
-                                selected = config.pauseTimeout == timeout,
-                                onClick = { updateConfig { it.copy(pauseTimeout = timeout) } },
-                                label = { Text(timeout.label) }
-                            )
-                        }
-                    }
+                    ChipRow(
+                        items = PauseTimeout.entries,
+                        selected = config.pauseTimeout,
+                        label = { it.label },
+                        onSelect = { timeout -> updateConfig { it.copy(pauseTimeout = timeout) } }
+                    )
                 }
             }
 
-            item { Spacer(Modifier.height(24.dp)) }
+            item(key = "bottom_spacer") { Spacer(Modifier.height(24.dp)) }
         }
     }
 
@@ -761,28 +784,53 @@ fun MonoDeckSettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+    )
+}
+
+@Composable
+private fun OptionCard(content: @Composable () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        shape = RoundedCornerShape(18.dp)
+        shape = RoundedCornerShape(16.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
             content()
+        }
+    }
+}
+
+@Composable
+private fun <T> ChipRow(
+    items: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items.forEach { item ->
+            FilterChip(
+                selected = item == selected,
+                onClick = { onSelect(item) },
+                label = { Text(label(item), maxLines = 1) }
+            )
         }
     }
 }
@@ -948,23 +996,23 @@ private fun requestPinWidget(context: Context) {
 }
 
 private fun createSampleAlbumArt(): Bitmap {
-    val size = 64
+    val size = 96
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = LinearGradient(
             0f, 0f, size.toFloat(), size.toFloat(),
-            intArrayOf(0xFF1A103D.toInt(), 0xFFB8336A.toInt(), 0xFFFF9F1C.toInt()),
+            intArrayOf(0xFF120A33.toInt(), 0xFFB8336A.toInt(), 0xFFFF9F1C.toInt()),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )
     }
     canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)
 
-    val sunPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFE066.toInt() }
-    canvas.drawCircle(size * 0.5f, size * 0.42f, size * 0.24f, sunPaint)
+    val sunPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFE57F.toInt() }
+    canvas.drawCircle(size * 0.5f, size * 0.42f, size * 0.25f, sunPaint)
 
     val horizonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0E0922.toInt() }
-    canvas.drawRect(0f, size * 0.65f, size.toFloat(), size.toFloat(), horizonPaint)
+    canvas.drawRect(0f, size * 0.66f, size.toFloat(), size.toFloat(), horizonPaint)
     return bmp
 }

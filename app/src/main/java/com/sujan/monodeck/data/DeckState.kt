@@ -85,6 +85,20 @@ object DeckStateResolver {
             LayoutMode.AUTO -> heightDp < 105
         }
     }
+
+    fun shouldShowPlayingDock(
+        config: DeckConfig,
+        audioDevice: AudioDeviceState,
+        compact: Boolean,
+        hasApps: Boolean
+    ): Boolean {
+        if (compact || !hasApps) return false
+        return when (config.playingDockMode) {
+            PlayingDockMode.ALWAYS -> true
+            PlayingDockMode.ON_HEADPHONES -> audioDevice.isExternalAudioConnected
+            PlayingDockMode.SEPARATE -> false
+        }
+    }
 }
 
 /**

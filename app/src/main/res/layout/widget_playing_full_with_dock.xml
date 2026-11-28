@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_canvas"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/widget_name"
+        android:scaleType="fitXY" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:weightSum="1.0">
+
+        <!-- Header (0.17): open app (left) + [BT / APPS] (right) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="0.17"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:weightSum="1.0">
+
+            <TextView
+                android:id="@+id/btn_open_app_header"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.72"
+                android:contentDescription="Open playing app" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.28">
+
+                <TextView
+                    android:id="@+id/btn_toggle_apps"
+                    android:layout_width="64dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center_vertical|end"
+                    android:layout_marginEnd="12dp"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Show all music apps" />
+            </FrameLayout>
+        </LinearLayout>
+
+        <!-- Body (0.55): High-res ASCII Art (left) + Title/Progress & Controls (right) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="0.55"
+            android:orientation="horizontal"
+            android:weightSum="1.0">
+
+            <TextView
+                android:id="@+id/btn_open_app"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginVertical="4dp"
+                android:layout_marginStart="10dp"
+                android:layout_weight="0.35"
+                android:background="@drawable/widget_touch_ripple"
+                android:contentDescription="Open active media app" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="0.65"
+                android:orientation="vertical"
+                android:weightSum="1.0">
+
+                <TextView
+                    android:id="@+id/btn_open_app_meta"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="0.56"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Open active media app" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="0.44"
+                    android:orientation="horizontal"
+                    android:weightSum="3.0">
+
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1.0">
+
+                        <TextView
+                            android:id="@+id/btn_prev"
+                            android:layout_width="52dp"
+                            android:layout_height="24dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/widget_touch_ripple"
+                            android:contentDescription="Previous track" />
+                    </FrameLayout>
+
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1.0">
+
+                        <TextView
+                            android:id="@+id/btn_play_pause"
+                            android:layout_width="52dp"
+                            android:layout_height="24dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/widget_touch_ripple"
+                            android:contentDescription="Play or pause" />
+                    </FrameLayout>
+
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1.0">
+
+                        <TextView
+                            android:id="@+id/btn_next"
+                            android:layout_width="52dp"
+                            android:layout_height="24dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/widget_touch_ripple"
+                            android:contentDescription="Next track" />
+                    </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Integrated Contextual Music Apps Dock (0.28) -->
+        <LinearLayout
+            android:id="@+id/dock_apps_row"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginHorizontal="12dp"
+            android:layout_weight="0.28"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:id="@+id/dock_slot_0"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/btn_dock_app_0"
+                    android:layout_width="42dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Launch music app 1" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/dock_slot_1"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/btn_dock_app_1"
+                    android:layout_width="42dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Launch music app 2" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/dock_slot_2"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/btn_dock_app_2"
+                    android:layout_width="42dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Launch music app 3" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/dock_slot_3"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/btn_dock_app_3"
+                    android:layout_width="42dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Launch music app 4" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:id="@+id/dock_slot_4"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/btn_dock_app_4"
+                    android:layout_width="42dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Launch music app 5" />
+            </FrameLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

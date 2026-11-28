@@ -27,6 +27,19 @@ enum class AsciiDetailLevel(val label: String, val rowsFull: Int, val rowsCompac
     ULTRA("Ultra Detail", 18, 8)
 }
 
+enum class AppDisplayStyle(val label: String) {
+    ICON_ONLY("App Icons"),
+    ICON_TINTED("Material Icons"),
+    ICON_AND_TEXT("Icon + Text"),
+    TEXT_ONLY("ASCII Text")
+}
+
+enum class PlayingDockMode(val label: String, val description: String) {
+    ON_HEADPHONES("On Headphones / BT", "Show music apps strip inside the player whenever headphones or Bluetooth connect"),
+    ALWAYS("Always Visible", "Always show your music apps strip inside the 4×2 player"),
+    SEPARATE("Separate View Only", "Keep player full-height and switch via [APPS] button")
+}
+
 enum class ColorSource(val label: String, val description: String) {
     MATERIAL_YOU("Material You", "Follows your Android wallpaper dynamic palette"),
     ALBUM_ACCENT("Album Art Accent", "Tints accent from playing track art, falls back to Material You")
@@ -80,6 +93,8 @@ data class DeckConfig(
     val asciiArtStyle: AsciiArtStyle = AsciiArtStyle.BLOCK_SHADE,
     val asciiColorMode: AsciiColorMode = AsciiColorMode.MONOCHROME,
     val asciiDetailLevel: AsciiDetailLevel = AsciiDetailLevel.HIGH,
+    val appDisplayStyle: AppDisplayStyle = AppDisplayStyle.ICON_ONLY,
+    val playingDockMode: PlayingDockMode = PlayingDockMode.ON_HEADPHONES,
     val colorSource: ColorSource = ColorSource.MATERIAL_YOU,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.TRANSLUCENT,
@@ -105,6 +120,8 @@ class DeckPreferences(context: Context) {
             asciiArtStyle = enumOrDefault(prefs.getString(KEY_ART_STYLE, null), AsciiArtStyle.BLOCK_SHADE),
             asciiColorMode = enumOrDefault(prefs.getString(KEY_ART_COLOR_MODE, null), AsciiColorMode.MONOCHROME),
             asciiDetailLevel = enumOrDefault(prefs.getString(KEY_ART_DETAIL, null), AsciiDetailLevel.HIGH),
+            appDisplayStyle = enumOrDefault(prefs.getString(KEY_APP_DISPLAY_STYLE, null), AppDisplayStyle.ICON_ONLY),
+            playingDockMode = enumOrDefault(prefs.getString(KEY_PLAYING_DOCK_MODE, null), PlayingDockMode.ON_HEADPHONES),
             colorSource = enumOrDefault(prefs.getString(KEY_COLOR_SOURCE, null), ColorSource.MATERIAL_YOU),
             themeMode = enumOrDefault(prefs.getString(KEY_THEME_MODE, null), ThemeMode.SYSTEM),
             backgroundStyle = enumOrDefault(prefs.getString(KEY_BG_STYLE, null), BackgroundStyle.TRANSLUCENT),
@@ -125,6 +142,8 @@ class DeckPreferences(context: Context) {
             .putString(KEY_ART_STYLE, config.asciiArtStyle.name)
             .putString(KEY_ART_COLOR_MODE, config.asciiColorMode.name)
             .putString(KEY_ART_DETAIL, config.asciiDetailLevel.name)
+            .putString(KEY_APP_DISPLAY_STYLE, config.appDisplayStyle.name)
+            .putString(KEY_PLAYING_DOCK_MODE, config.playingDockMode.name)
             .putString(KEY_COLOR_SOURCE, config.colorSource.name)
             .putString(KEY_THEME_MODE, config.themeMode.name)
             .putString(KEY_BG_STYLE, config.backgroundStyle.name)
@@ -150,6 +169,8 @@ class DeckPreferences(context: Context) {
         private const val KEY_ART_STYLE = "art_style"
         private const val KEY_ART_COLOR_MODE = "art_color_mode"
         private const val KEY_ART_DETAIL = "art_detail"
+        private const val KEY_APP_DISPLAY_STYLE = "app_display_style"
+        private const val KEY_PLAYING_DOCK_MODE = "playing_dock_mode"
         private const val KEY_COLOR_SOURCE = "color_source"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_BG_STYLE = "bg_style"

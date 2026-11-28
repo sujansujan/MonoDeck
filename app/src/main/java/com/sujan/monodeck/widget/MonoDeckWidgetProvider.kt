@@ -112,7 +112,9 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 audioDevice = audioState,
                 manualAppsOverride = DeckRuntimeStore.manualAppsOverride
             )
-            val apps = if (mode == ResolvedDeckMode.MUSIC_APPS) {
+            val needApps = mode == ResolvedDeckMode.MUSIC_APPS ||
+                (mode == ResolvedDeckMode.NOW_PLAYING && config.playingDockMode != com.sujan.monodeck.data.PlayingDockMode.SEPARATE)
+            val apps = if (needApps) {
                 appRepo.getSelectedMusicApps(config)
             } else {
                 emptyList()
@@ -123,6 +125,12 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280).coerceAtLeast(180)
                 val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 130).coerceAtLeast(52)
                 val compact = DeckStateResolver.isCompactLayout(config.layoutMode, minH)
+                val showDock = DeckStateResolver.shouldShowPlayingDock(
+                    config = config,
+                    audioDevice = audioState,
+                    compact = compact,
+                    hasApps = apps.isNotEmpty()
+                )
 
                 val bitmap = AsciiWidgetRenderer.render(
                     context = context,
@@ -137,7 +145,7 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     hasNotificationAccess = hasAccess
                 )
 
-                val views = buildRemoteViews(context, mode, compact, media, apps, hasAccess, widgetId)
+                val views = buildRemoteViews(context, mode, compact, showDock, config.maxAppsShown, media, apps, hasAccess, widgetId)
                 views.setImageViewBitmap(R.id.widget_canvas, bitmap)
                 appWidgetManager.updateAppWidget(widgetId, views)
             }
@@ -147,6 +155,8 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             context: Context,
             mode: ResolvedDeckMode,
             compact: Boolean,
+            showDock: Boolean,
+            maxAppsShown: Int,
             media: MediaSnapshot?,
             apps: List<MusicAppInfo>,
             hasAccess: Boolean,
@@ -159,16 +169,21 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                         packageName = media?.packageName,
                         requestCode = widgetId * 30 + 1
                     )
-                    if (compact) {
-                        RemoteViews(context.packageName, R.layout.widget_playing_compact).apply {
+                    when {
+                        compact -> RemoteViews(context.packageName, R.layout.widget_playing_compact).apply {
                             setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
                             setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 30 + 2))
                             setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 30 + 3))
                             setOnClickPendingIntent(R.id.btn_next, actionIntent(context, ACTION_NEXT, widgetId * 30 + 4))
                             setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 5))
                         }
-                    } else {
-                        RemoteViews(context.packageName, R.layout.widget_playing_full).apply {
+                        showDock -> buildPlayingWithDockViews(
+                            context = context,
+                            openAppIntent = openAppIntent,
+                            apps = apps.take(maxAppsShown.coerceAtMost(5)),
+                            widgetId = widgetId
+                        )
+                        else -> RemoteViews(context.packageName, R.layout.widget_playing_full).apply {
                             setOnClickPendingIntent(R.id.btn_open_app_header, openAppIntent)
                             setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2))
                             setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
@@ -198,6 +213,51 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     }
                 }
             }
+        }
+
+        private fun buildPlayingWithDockViews(
+            context: Context,
+            openAppIntent: PendingIntent,
+            apps: List<MusicAppInfo>,
+            widgetId: Int
+        ): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_playing_full_with_dock)
+            views.setOnClickPendingIntent(R.id.btn_open_app_header, openAppIntent)
+            views.setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2))
+            views.setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
+            views.setOnClickPendingIntent(R.id.btn_open_app_meta, openAppIntent)
+            views.setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 30 + 4))
+            views.setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 30 + 5))
+            views.setOnClickPendingIntent(R.id.btn_next, actionIntent(context, ACTION_NEXT, widgetId * 30 + 6))
+
+            val slotIds = intArrayOf(
+                R.id.dock_slot_0,
+                R.id.dock_slot_1,
+                R.id.dock_slot_2,
+                R.id.dock_slot_3,
+                R.id.dock_slot_4
+            )
+            val btnIds = intArrayOf(
+                R.id.btn_dock_app_0,
+                R.id.btn_dock_app_1,
+                R.id.btn_dock_app_2,
+                R.id.btn_dock_app_3,
+                R.id.btn_dock_app_4
+            )
+
+            slotIds.forEachIndexed { idx, slotId ->
+                val app = apps.getOrNull(idx)
+                if (app != null) {
+                    views.setViewVisibility(slotId, View.VISIBLE)
+                    views.setOnClickPendingIntent(
+                        btnIds[idx],
+                        launchAppActivityIntent(context, app.packageName, widgetId * 30 + 10 + idx)
+                    )
+                } else {
+                    views.setViewVisibility(slotId, View.GONE)
+                }
+            }
+            return views
         }
 
         private fun buildAppsFullViews(
