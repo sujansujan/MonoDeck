@@ -115,37 +115,42 @@ object AsciiWidgetRenderer {
         audioDevice: AudioDeviceState
     ) {
         val b = config.borderStyle
-        val pad = 7f * density
+        val pad = 6f * density
         val innerW = w - pad * 2f
         val innerH = h - pad * 2f
 
-        val textSize = (innerH / 9.2f).coerceIn(10f * density, 13.2f * density)
+        val textSize = (innerH / 9.6f).coerceIn(9.8f * density, 12.8f * density)
         val monoPaint = createMonoPaint(textSize, palette.textPrimary, palette.shadowColor)
         val cellW = monoPaint.measureText("M")
         val cols = (innerW / cellW).toInt().coerceAtLeast(24)
 
         val originX = (w - cols * cellW) / 2f
-        val topY = pad + textSize * 0.90f
-        val bottomY = h - pad - textSize * 0.20f
+        val topBaselineY = pad + textSize * 0.85f
+        // Place bottom border baseline right near the bottom edge so the horizontal stroke sits at ~h - pad - 4dp
+        val bottomBaselineY = h - pad * 0.45f
+        val topLineY = topBaselineY - textSize * 0.30f
+        val bottomLineY = bottomBaselineY - textSize * 0.30f
 
-        // Matches widget_playing_full_with_dock.xml weights: header 0.17, body 0.55, dock 0.28
-        val headerTag = " ${if (media.isPlaying) "♪" else "▪"} ${media.appLabel.uppercase().take(12)} "
+        // Matches widget_playing_full_with_dock.xml weights: header 0.16, body 0.50, dock 0.34
         val rightTag = if (audioDevice.isExternalAudioConnected) " ◈ BT " else " APPS "
-        drawFrameHeader(canvas, originX, topY, cols, cellW, b, headerTag, rightTag, monoPaint, palette)
+        val maxHeaderName = (cols - rightTag.length - 10).coerceIn(8, 20)
+        val headerTag = " ${if (media.isPlaying) "♪" else "▪"} ${media.appLabel.uppercase().take(maxHeaderName)} "
+        drawFrameHeader(canvas, originX, topBaselineY, cols, cellW, b, headerTag, rightTag, monoPaint, palette)
 
-        val dividerY = h * 0.72f
-        drawHorizontalDivider(canvas, originX, dividerY, cols, cellW, b, monoPaint, palette)
-        drawFrameBottom(canvas, originX, bottomY, cols, cellW, b, monoPaint, palette)
-        drawVerticalRails(canvas, originX, topY, bottomY, dividerY, cols, cellW, textSize, b, monoPaint, palette)
+        val dividerBaselineY = h * 0.675f
+        val dividerLineY = dividerBaselineY - textSize * 0.30f
+        drawHorizontalDivider(canvas, originX, dividerBaselineY, cols, cellW, b, monoPaint, palette)
+        drawFrameBottom(canvas, originX, bottomBaselineY, cols, cellW, b, monoPaint, palette)
+        drawVerticalRails(canvas, originX, topBaselineY, bottomBaselineY, dividerBaselineY, cols, cellW, textSize, b, monoPaint, palette)
 
-        // Body zone: h * 0.17 .. h * 0.72
-        val bodyTop = h * 0.17f
-        val bodyBottom = dividerY - textSize * 0.42f
+        // Body zone strictly between top border stroke and divider stroke
+        val bodyTop = topLineY + 5f * density
+        val bodyBottom = dividerLineY - 5f * density
         val bodyH = (bodyBottom - bodyTop).coerceAtLeast(textSize * 3f)
 
         val showArt = config.asciiArtStyle != AsciiArtStyle.HIDDEN
-        val artLeftX = originX + cellW * 1.5f
-        val artBoxSize = (bodyH * 0.95f).coerceAtMost(w * 0.30f)
+        val artLeftX = originX + cellW * 1.4f
+        val artBoxSize = (bodyH * 0.96f).coerceAtMost(w * 0.29f)
         val artTopY = bodyTop + (bodyH - artBoxSize) / 2f
 
         if (showArt) {
@@ -170,8 +175,8 @@ object AsciiWidgetRenderer {
             )
         }
 
-        // Right column matches XML 0.65 weight (starts at w * 0.35 when art shown)
-        val rightStart = if (showArt) maxOf(w * 0.35f, artLeftX + artBoxSize + cellW * 1.0f) else (originX + cellW * 2f)
+        // Right column matches XML 0.66 weight (starts at w * 0.34 when art shown)
+        val rightStart = if (showArt) maxOf(w * 0.34f, artLeftX + artBoxSize + cellW * 1.0f) else (originX + cellW * 2f)
         val rightEnd = originX + (cols - 1.5f) * cellW
         val rightW = (rightEnd - rightStart).coerceAtLeast(cellW * 10f)
         val maxTextCols = (rightW / cellW).toInt().coerceAtLeast(8)
@@ -194,23 +199,25 @@ object AsciiWidgetRenderer {
         // Inline controls matching XML right-bottom (0.44 of body, 3 equal columns)
         val ctrlZoneCenterY = bodyTop + bodyH * (0.56f + 0.22f)
         val ctrlBaselineY = ctrlZoneCenterY + textSize * 0.32f
-        val ctrlColW = (w * 0.65f - 10f * density) / 3f
-        val ctrlStart = w * 0.35f
+        val ctrlColW = (w * 0.66f - 10f * density) / 3f
+        val ctrlStart = w * 0.34f
         val ctrlPaint = createMonoPaint(textSize * 0.96f, palette.textPrimary, palette.shadowColor, bold = true)
         val activeCtrlPaint = createMonoPaint(textSize * 0.98f, palette.accent, palette.shadowColor, bold = true)
 
         drawCentered(canvas, "[«]", ctrlStart + ctrlColW * 0.5f, ctrlBaselineY, ctrlPaint)
-        drawControlPill(canvas, ctrlStart + ctrlColW * 1.5f, ctrlZoneCenterY, (cellW * 5.6f).coerceAtMost(ctrlColW * 0.82f), textSize * 1.45f, density, palette)
+        drawControlPill(canvas, ctrlStart + ctrlColW * 1.5f, ctrlZoneCenterY, (cellW * 5.6f).coerceAtMost(ctrlColW * 0.82f), textSize * 1.42f, density, palette)
         drawCentered(canvas, if (media.isPlaying) "[||]" else "[▶ ]", ctrlStart + ctrlColW * 1.5f, ctrlBaselineY, activeCtrlPaint)
         drawCentered(canvas, "[»]", ctrlStart + ctrlColW * 2.5f, ctrlBaselineY, ctrlPaint)
 
-        // Bottom contextual music apps dock (h * 0.72 .. h - pad)
+        // Bottom contextual music apps dock strictly centered INSIDE (dividerLineY .. bottomLineY)
         val dockApps = apps.take(config.maxAppsShown.coerceAtMost(5))
-        val dockCenterY = h * 0.855f
-        val dockMargin = 12f * density
+        val dockInteriorTop = dividerLineY + 4f * density
+        val dockInteriorBottom = bottomLineY - 4f * density
+        val dockInteriorH = (dockInteriorBottom - dockInteriorTop).coerceAtLeast(18f * density)
+        val dockCenterY = (dockInteriorTop + dockInteriorBottom) * 0.5f
+        val dockMargin = 14f * density
         val dockW = w - dockMargin * 2f
         val slotW = dockW / dockApps.size.coerceAtLeast(1)
-        val dockH = (bottomY - dividerY - textSize * 0.55f).coerceAtLeast(22f * density)
 
         dockApps.forEachIndexed { idx, app ->
             val cx = dockMargin + slotW * (idx + 0.5f)
@@ -221,8 +228,8 @@ object AsciiWidgetRenderer {
                 cx = cx,
                 cy = dockCenterY,
                 slotW = slotW,
-                slotH = dockH,
-                textSize = textSize * 0.88f,
+                slotH = dockInteriorH,
+                textSize = textSize * 0.84f,
                 cellW = cellW,
                 density = density,
                 style = config.appDisplayStyle,
@@ -605,8 +612,9 @@ object AsciiWidgetRenderer {
         when (effectiveStyle) {
             AppDisplayStyle.ICON_ONLY,
             AppDisplayStyle.ICON_TINTED -> {
-                val iconSize = minOf(slotH * 0.88f, slotW * 0.62f, if (compactDock) 28f * density else 34f * density)
-                val pillPad = 4f * density
+                val pillPad = 3.5f * density
+                val maxIconByHeight = (slotH - pillPad * 2f).coerceAtLeast(14f * density)
+                val iconSize = minOf(maxIconByHeight, slotW * 0.58f, if (compactDock) 23f * density else 30f * density)
                 drawControlPill(canvas, cx, cy, iconSize + pillPad * 2f, iconSize + pillPad * 2f, density, palette)
                 val rect = RectF(cx - iconSize / 2f, cy - iconSize / 2f, cx + iconSize / 2f, cy + iconSize / 2f)
                 AppIconCache.drawIcon(
@@ -919,9 +927,14 @@ object AsciiWidgetRenderer {
 
     fun formatDuration(ms: Long): String {
         val totalSec = (ms / 1000L).coerceAtLeast(0L)
-        val mins = totalSec / 60L
+        val hours = totalSec / 3600L
+        val mins = (totalSec % 3600L) / 60L
         val secs = totalSec % 60L
-        return "%02d:%02d".format(mins, secs)
+        return if (hours > 0L) {
+            "%d:%02d:%02d".format(hours, mins, secs)
+        } else {
+            "%02d:%02d".format(mins, secs)
+        }
     }
 
     private fun truncate(text: String, maxChars: Int): String {

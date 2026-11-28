@@ -90,5 +90,6 @@ class AsciiArtConverterTest {
         assertEquals("[█████░░░░░]", AsciiWidgetRenderer.buildAsciiProgressBar(0.5f, 10))
         assertEquals("[██████████]", AsciiWidgetRenderer.buildAsciiProgressBar(1.2f, 10))
         assertEquals("02:14", AsciiWidgetRenderer.formatDuration(134_000L))
+        assertEquals("42:50:52", AsciiWidgetRenderer.formatDuration(154_252_000L))
     }
 }
