@@ -225,7 +225,7 @@ class MediaMonitorService : NotificationListenerService() {
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
-        val scaledArt = rawArt?.let { downscaleArt(it, 256) }
+        val scaledArt = rawArt?.let { downscaleArt(it, 320) }
 
         val prev = DeckRuntimeStore.currentMedia
         val lastPausedAt = when {

@@ -154,23 +154,15 @@ object AsciiWidgetRenderer {
         val artTopY = bodyTop + (bodyH - artBoxSize) / 2f
 
         if (showArt) {
-            val artRows = config.asciiDetailLevel.rowsFull
-            val artCols = (artRows * 1.65f).roundToInt().coerceAtLeast(8)
-            val grid = AsciiArtConverter.fromBitmap(
-                bitmap = media.albumArt,
-                cols = artCols,
-                rows = artRows,
-                style = config.asciiArtStyle,
-                colorMode = config.asciiColorMode,
-                isDarkSurface = palette.isDark
-            )
-            drawHighResAsciiArtBox(
+            drawAlbumArtSlot(
                 canvas = canvas,
-                grid = grid,
+                bitmap = media.albumArt,
                 left = artLeftX,
                 top = artTopY,
-                boxWidth = artBoxSize,
-                boxHeight = artBoxSize,
+                boxSize = artBoxSize,
+                rows = config.asciiDetailLevel.rowsFull,
+                config = config,
+                density = density,
                 palette = palette
             )
         }
@@ -281,23 +273,15 @@ object AsciiWidgetRenderer {
         val artTopY = bodyTop + (bodyH - artBoxSize) / 2f
 
         if (showArt) {
-            val artRows = config.asciiDetailLevel.rowsFull
-            val artCols = (artRows * 1.65f).roundToInt().coerceAtLeast(8)
-            val grid = AsciiArtConverter.fromBitmap(
-                bitmap = media.albumArt,
-                cols = artCols,
-                rows = artRows,
-                style = config.asciiArtStyle,
-                colorMode = config.asciiColorMode,
-                isDarkSurface = palette.isDark
-            )
-            drawHighResAsciiArtBox(
+            drawAlbumArtSlot(
                 canvas = canvas,
-                grid = grid,
+                bitmap = media.albumArt,
                 left = artLeftX,
                 top = artTopY,
-                boxWidth = artBoxSize,
-                boxHeight = artBoxSize,
+                boxSize = artBoxSize,
+                rows = config.asciiDetailLevel.rowsFull,
+                config = config,
+                density = density,
                 palette = palette
             )
         }
@@ -378,23 +362,15 @@ object AsciiWidgetRenderer {
         var textX = originX + cellW * 1.5f
         if (showArt) {
             val artSize = contentH * 0.96f
-            val artRows = config.asciiDetailLevel.rowsCompact
-            val artCols = (artRows * 1.65f).roundToInt().coerceAtLeast(6)
-            val grid = AsciiArtConverter.fromBitmap(
-                bitmap = media.albumArt,
-                cols = artCols,
-                rows = artRows,
-                style = config.asciiArtStyle,
-                colorMode = config.asciiColorMode,
-                isDarkSurface = palette.isDark
-            )
-            drawHighResAsciiArtBox(
+            drawAlbumArtSlot(
                 canvas = canvas,
-                grid = grid,
+                bitmap = media.albumArt,
                 left = textX,
                 top = midY - artSize / 2f,
-                boxWidth = artSize,
-                boxHeight = artSize,
+                boxSize = artSize,
+                rows = config.asciiDetailLevel.rowsCompact,
+                config = config,
+                density = density,
                 palette = palette
             )
             textX += artSize + cellW * 1.1f
@@ -654,6 +630,87 @@ object AsciiWidgetRenderer {
                 canvas.drawText("]", leftEdge + appPaint.measureText("[$label"), baseline, bracketPaint)
             }
         }
+    }
+
+    private fun drawAlbumArtSlot(
+        canvas: Canvas,
+        bitmap: Bitmap?,
+        left: Float,
+        top: Float,
+        boxSize: Float,
+        rows: Int,
+        config: DeckConfig,
+        density: Float,
+        palette: DeckPalette
+    ) {
+        if (config.asciiArtStyle == AsciiArtStyle.ACTUAL_THUMBNAIL) {
+            drawActualThumbnailBox(canvas, bitmap, left, top, boxSize, density, palette)
+            return
+        }
+        val cols = (rows * 1.65f).roundToInt().coerceAtLeast(6)
+        val grid = AsciiArtConverter.fromBitmap(
+            bitmap = bitmap,
+            cols = cols,
+            rows = rows,
+            style = config.asciiArtStyle,
+            colorMode = config.asciiColorMode,
+            isDarkSurface = palette.isDark
+        )
+        drawHighResAsciiArtBox(
+            canvas = canvas,
+            grid = grid,
+            left = left,
+            top = top,
+            boxWidth = boxSize,
+            boxHeight = boxSize,
+            palette = palette
+        )
+    }
+
+    private fun drawActualThumbnailBox(
+        canvas: Canvas,
+        bitmap: Bitmap?,
+        left: Float,
+        top: Float,
+        boxSize: Float,
+        density: Float,
+        palette: DeckPalette
+    ) {
+        val rect = RectF(left, top, left + boxSize, top + boxSize)
+        val radius = 7f * density
+
+        if (bitmap != null && !bitmap.isRecycled) {
+            val saveCount = canvas.save()
+            val clipPath = android.graphics.Path().apply {
+                addRoundRect(rect, radius, radius, android.graphics.Path.Direction.CW)
+            }
+            canvas.clipPath(clipPath)
+
+            // Center-crop square source rect so non-square video/YouTube thumbnails never stretch
+            val srcSize = minOf(bitmap.width, bitmap.height)
+            val srcLeft = (bitmap.width - srcSize) / 2
+            val srcTop = (bitmap.height - srcSize) / 2
+            val srcRect = android.graphics.Rect(srcLeft, srcTop, srcLeft + srcSize, srcTop + srcSize)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bitmap, srcRect, rect, paint)
+            canvas.restoreToCount(saveCount)
+        } else {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.controlHighlightBg
+                style = Paint.Style.FILL
+            }
+            canvas.drawRoundRect(rect, radius, radius, bgPaint)
+            val notePaint = createMonoPaint(boxSize * 0.42f, palette.accent, palette.shadowColor, bold = true)
+            drawCentered(canvas, "♪", left + boxSize / 2f, top + boxSize * 0.64f, notePaint)
+        }
+
+        // Subtle Material You frame around the thumbnail so it harmonizes with the ASCII borders
+        val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorUtils.setAlphaComponent(palette.border, 140)
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * density
+        }
+        canvas.drawRoundRect(rect, radius, radius, framePaint)
     }
 
     private fun drawHighResAsciiArtBox(

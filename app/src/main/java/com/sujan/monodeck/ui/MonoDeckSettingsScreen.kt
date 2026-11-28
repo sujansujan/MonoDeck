@@ -587,7 +587,7 @@ fun MonoDeckSettingsScreen(
                     onSelect = { style -> updateConfig { it.copy(asciiArtStyle = style) } }
                 )
 
-                if (config.asciiArtStyle != AsciiArtStyle.HIDDEN) {
+                if (config.asciiArtStyle != AsciiArtStyle.HIDDEN && config.asciiArtStyle != AsciiArtStyle.ACTUAL_THUMBNAIL) {
                     OptionLabel("ASCII Art Resolution")
                     OptionGrid(
                         items = AsciiDetailLevel.entries,

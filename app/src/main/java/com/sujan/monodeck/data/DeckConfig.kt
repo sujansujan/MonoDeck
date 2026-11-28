@@ -13,6 +13,7 @@ enum class AsciiArtStyle(val label: String, val previewSample: String) {
     BLOCK_SHADE("Block Shade", "░▒▓█"),
     CLASSIC_ASCII("Classic ASCII", "@#*+."),
     BRAILLE("Braille Dots", "⣿⣶⣤"),
+    ACTUAL_THUMBNAIL("Actual Art", "img"),
     HIDDEN("Hidden", "none")
 }
 

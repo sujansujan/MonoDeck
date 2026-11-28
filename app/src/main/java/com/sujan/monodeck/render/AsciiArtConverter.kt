@@ -52,7 +52,7 @@ object AsciiArtConverter {
         colorMode: AsciiColorMode,
         isDarkSurface: Boolean
     ): AsciiGrid {
-        if (style == AsciiArtStyle.HIDDEN || cols <= 0 || rows <= 0) {
+        if (style == AsciiArtStyle.HIDDEN || style == AsciiArtStyle.ACTUAL_THUMBNAIL || cols <= 0 || rows <= 0) {
             return AsciiGrid(emptyList())
         }
         if (bitmap == null) {
@@ -132,6 +132,7 @@ object AsciiArtConverter {
             AsciiArtStyle.BRAILLE -> renderBraille(
                 pixels, pixelWidth, pixelHeight, cols, rows, colorMode, isDarkSurface
             )
+            AsciiArtStyle.ACTUAL_THUMBNAIL,
             AsciiArtStyle.HIDDEN -> AsciiGrid(emptyList())
         }
     }
