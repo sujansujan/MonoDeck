@@ -47,6 +47,13 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.OutputSwitcherActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Home Screen Widget Provider -->
         <receiver
             android:name=".widget.MonoDeckWidgetProvider"
@@ -57,6 +64,7 @@
                 <action android:name="com.sujan.monodeck.ACTION_PLAY_PAUSE" />
                 <action android:name="com.sujan.monodeck.ACTION_NEXT" />
                 <action android:name="com.sujan.monodeck.ACTION_PREV" />
+                <action android:name="com.sujan.monodeck.ACTION_CYCLE_SESSION" />
                 <action android:name="com.sujan.monodeck.ACTION_TOGGLE_APPS" />
                 <action android:name="com.sujan.monodeck.ACTION_BACK_TO_MEDIA" />
                 <action android:name="com.sujan.monodeck.ACTION_IDLE_TAP" />

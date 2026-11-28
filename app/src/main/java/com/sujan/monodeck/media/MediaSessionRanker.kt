@@ -4,7 +4,7 @@ import android.media.session.PlaybackState
 
 /**
  * Pure JVM-testable representation of a media session candidate used to pick
- * the best active controller without letting errored/dead background sessions
+ * and cycle active controllers without letting errored/dead background sessions
  * (e.g., YouTube STATE_ERROR with actions=0) hijack the widget.
  */
 data class SessionCandidate(
@@ -27,6 +27,8 @@ object MediaSessionRanker {
             PlaybackState.ACTION_FAST_FORWARD or
             PlaybackState.ACTION_REWIND
 
+    private val SECONDS_REGEX = Regex("(\\d{1,3})")
+
     fun isPlayingState(state: Int): Boolean {
         return state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
     }
@@ -48,37 +50,43 @@ object MediaSessionRanker {
     }
 
     /**
-     * Picks the index of the best media session, or null if none are usable.
-     *
-     * Priority:
-     * 1. Actively playing / buffering (most recently updated wins)
-     * 2. Sticky last-playing package if it is still a usable paused session
-     * 3. Most recently updated usable paused session
+     * Returns all usable candidate indices sorted by priority:
+     * 1. Actively playing / buffering (most recently updated first)
+     * 2. Sticky last-playing package if usable
+     * 3. Remaining usable paused sessions (most recently updated first)
      */
+    fun orderedUsableIndices(
+        candidates: List<SessionCandidate>,
+        lastPlayingPackage: String?
+    ): List<Int> {
+        val usable = candidates.filter { isUsableCandidate(it) }
+        if (usable.isEmpty()) return emptyList()
+
+        return usable.sortedWith(
+            compareByDescending<SessionCandidate> { isPlayingState(it.state) }
+                .thenByDescending { !lastPlayingPackage.isNullOrBlank() && it.packageName == lastPlayingPackage }
+                .thenByDescending { it.lastPositionUpdateTime }
+                .thenBy { it.index }
+        ).map { it.index }
+    }
+
     fun pickBestIndex(
         candidates: List<SessionCandidate>,
         lastPlayingPackage: String?
-    ): Int? {
-        val usable = candidates.filter { isUsableCandidate(it) }
-        if (usable.isEmpty()) return null
+    ): Int? = orderedUsableIndices(candidates, lastPlayingPackage).firstOrNull()
 
-        val playing = usable.filter { isPlayingState(it.state) }
-        if (playing.isNotEmpty()) {
-            return playing.maxWithOrNull(
-                compareBy<SessionCandidate> { it.lastPositionUpdateTime }
-                    .thenBy { -it.index }
-            )?.index
+    /**
+     * Parses a short seek label from a custom action name (e.g. "Rewind 15 seconds" -> "-15",
+     * "Forward 30s" -> "+30", "Rewind" -> "↺", "Fast forward" -> "↻").
+     */
+    fun parseSeekLabel(actionName: String?, isForward: Boolean): String {
+        val fallback = if (isForward) "↻" else "↺"
+        if (actionName.isNullOrBlank()) return fallback
+        val num = SECONDS_REGEX.find(actionName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return if (num != null && num in 1..120) {
+            if (isForward) "+${num}s" else "-${num}s"
+        } else {
+            fallback
         }
-
-        // Stick to the app that was most recently playing when the user pauses it
-        if (!lastPlayingPackage.isNullOrBlank()) {
-            val sticky = usable.firstOrNull { it.packageName == lastPlayingPackage }
-            if (sticky != null) return sticky.index
-        }
-
-        return usable.maxWithOrNull(
-            compareBy<SessionCandidate> { it.lastPositionUpdateTime }
-                .thenBy { -it.index }
-        )?.index
     }
 }

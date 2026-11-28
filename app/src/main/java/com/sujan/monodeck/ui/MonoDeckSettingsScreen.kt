@@ -1,5 +1,6 @@
 package com.sujan.monodeck.ui
 
+import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
@@ -9,8 +10,11 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
@@ -63,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,6 +90,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sujan.monodeck.data.AppDisplayStyle
+import com.sujan.monodeck.data.AppSortMode
 import com.sujan.monodeck.data.AsciiArtStyle
 import com.sujan.monodeck.data.AsciiColorMode
 import com.sujan.monodeck.data.AsciiDetailLevel
@@ -103,6 +110,8 @@ import com.sujan.monodeck.data.PauseTimeout
 import com.sujan.monodeck.data.PlayingDockMode
 import com.sujan.monodeck.data.ResolvedDeckMode
 import com.sujan.monodeck.data.ThemeMode
+import com.sujan.monodeck.data.WidgetFont
+import com.sujan.monodeck.media.AudioOutputMonitor
 import com.sujan.monodeck.media.MediaMonitorService
 import com.sujan.monodeck.render.AsciiWidgetRenderer
 import com.sujan.monodeck.widget.MonoDeckWidgetProvider
@@ -116,9 +125,12 @@ private enum class PreviewTab(val label: String) {
     IDLE("Idle")
 }
 
+private const val GLOBAL_PROFILE_ID = -1
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MonoDeckSettingsScreen(
+    initialWidgetId: Int,
     isWidgetConfigureFlow: Boolean,
     onFinishConfigure: () -> Unit
 ) {
@@ -127,10 +139,40 @@ fun MonoDeckSettingsScreen(
     val prefs = remember { DeckPreferences(context) }
     val appRepo = remember { MusicAppRepository(context) }
 
-    var config by remember { mutableStateOf(prefs.load()) }
+    var placedWidgetIds by remember { mutableStateOf(MonoDeckWidgetProvider.getPlacedWidgetIds(context).toList()) }
+    var activeProfileId by remember {
+        mutableIntStateOf(
+            if (initialWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID && initialWidgetId > 0) {
+                initialWidgetId
+            } else {
+                GLOBAL_PROFILE_ID
+            }
+        )
+    }
+
+    var config by remember(activeProfileId) {
+        mutableStateOf(
+            if (activeProfileId == GLOBAL_PROFILE_ID) prefs.load()
+            else prefs.loadForWidget(activeProfileId)
+        )
+    }
+    var hasCustomProfile by remember(activeProfileId) {
+        mutableStateOf(activeProfileId != GLOBAL_PROFILE_ID && prefs.hasCustomProfile(activeProfileId))
+    }
+
     var hasNotificationAccess by remember {
         mutableStateOf(MediaMonitorService.isNotificationAccessEnabled(context))
     }
+    var hasBluetoothPermission by remember {
+        mutableStateOf(AudioOutputMonitor.hasBluetoothConnectPermission(context))
+    }
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasBluetoothPermission = granted
+        MonoDeckWidgetProvider.updateAllWidgets(context)
+    }
+
     var allApps by remember { mutableStateOf<List<MusicAppInfo>>(emptyList()) }
     var showAppPickerDialog by remember { mutableStateOf(false) }
 
@@ -146,6 +188,8 @@ fun MonoDeckSettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasNotificationAccess = MediaMonitorService.isNotificationAccessEnabled(context)
+                hasBluetoothPermission = AudioOutputMonitor.hasBluetoothConnectPermission(context)
+                placedWidgetIds = MonoDeckWidgetProvider.getPlacedWidgetIds(context).toList()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -155,19 +199,19 @@ fun MonoDeckSettingsScreen(
     fun updateConfig(transform: (DeckConfig) -> DeckConfig) {
         val updated = transform(config)
         config = updated
-        prefs.save(updated)
+        if (activeProfileId == GLOBAL_PROFILE_ID) {
+            prefs.save(updated)
+        } else {
+            prefs.saveForWidget(activeProfileId, updated)
+            hasCustomProfile = true
+        }
         MonoDeckWidgetProvider.updateAllWidgets(context)
     }
 
-    val selectedApps = remember(config.pinnedPackages, config.hasCustomizedApps, config.maxAppsShown, allApps) {
+    val mruMap = remember(config.appSortMode, allApps) { prefs.getAppMruMap() }
+    val selectedApps = remember(config.pinnedPackages, config.hasCustomizedApps, config.maxAppsShown, config.appSortMode, allApps, mruMap) {
         if (allApps.isEmpty()) emptyList()
-        else if (config.hasCustomizedApps) {
-            val byPkg = allApps.associateBy { it.packageName }
-            config.pinnedPackages.mapNotNull { byPkg[it] }.take(config.maxAppsShown)
-        } else {
-            val detected = allApps.filter { it.isDetectedAudioApp }
-            (if (detected.isNotEmpty()) detected else allApps).take(config.maxAppsShown)
-        }
+        else appRepo.sortAndSelectApps(allApps, config, mruMap)
     }
 
     val sampleArt = remember { createSampleAlbumArt() }
@@ -197,7 +241,10 @@ fun MonoDeckSettingsScreen(
                 isPlaying = true,
                 positionMs = 134_000L,
                 durationMs = 243_000L,
-                albumArt = sampleArt
+                albumArt = sampleArt,
+                playbackSpeed = 1.0f,
+                sessionCount = 2,
+                eqPhase = 1
             )
             val previewApps = selectedApps.ifEmpty {
                 listOf(
@@ -217,7 +264,11 @@ fun MonoDeckSettingsScreen(
                 heightDp = if (effectiveCompact) 66 else 148,
                 media = demoMedia,
                 apps = previewApps,
-                audioDevice = AudioDeviceState(isExternalAudioConnected = true, deviceLabel = "BT AUDIO"),
+                audioDevice = AudioDeviceState(
+                    isExternalAudioConnected = true,
+                    deviceLabel = "BUDS",
+                    batteryLevel = 85
+                ),
                 hasNotificationAccess = hasNotificationAccess
             ).asImageBitmap()
         }
@@ -230,7 +281,6 @@ fun MonoDeckSettingsScreen(
         LayoutMode.AUTO -> previewCompact
     }
 
-    // Single verticalScroll Column composes once -> zero item-creation stutter during scroll!
     val scrollState = rememberScrollState()
 
     Scaffold(
@@ -254,9 +304,7 @@ fun MonoDeckSettingsScreen(
                         Button(
                             onClick = onFinishConfigure,
                             modifier = Modifier.padding(end = 12.dp)
-                        ) {
-                            Text("Done")
-                        }
+                        ) { Text("Done") }
                     }
                 }
             )
@@ -270,6 +318,71 @@ fun MonoDeckSettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // 0. Per-Widget Profile Switcher (when 1+ widgets are placed on the home screen)
+            if (placedWidgetIds.isNotEmpty()) {
+                val profileOptions = remember(placedWidgetIds) {
+                    listOf(GLOBAL_PROFILE_ID) + placedWidgetIds
+                }
+                FlatCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "WIDGET PROFILE",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (activeProfileId != GLOBAL_PROFILE_ID && hasCustomProfile) {
+                            Text(
+                                text = "Reset to Global",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        prefs.clearWidgetProfile(activeProfileId)
+                                        hasCustomProfile = false
+                                        config = prefs.load()
+                                        MonoDeckWidgetProvider.updateAllWidgets(context)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    OptionGrid(
+                        items = profileOptions,
+                        columns = if (profileOptions.size <= 3) profileOptions.size else 3,
+                        selected = activeProfileId,
+                        label = { id ->
+                            if (id == GLOBAL_PROFILE_ID) {
+                                "Global"
+                            } else {
+                                val idx = placedWidgetIds.indexOf(id) + 1
+                                val customMark = if (prefs.hasCustomProfile(id)) "*" else ""
+                                "Widget #$idx$customMark"
+                            }
+                        },
+                        onSelect = { id -> activeProfileId = id }
+                    )
+
+                    Text(
+                        text = if (activeProfileId == GLOBAL_PROFILE_ID) {
+                            "Editing default settings shared by all non-customized widgets."
+                        } else if (hasCustomProfile) {
+                            "Independent profile active for this widget (*)."
+                        } else {
+                            "Inheriting Global settings. Changing any option below creates a separate profile for this widget."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             // 1. Live Interactive Preview
             FlatCard {
                 Row(
@@ -368,7 +481,7 @@ fun MonoDeckSettingsScreen(
                         )
                         Text(
                             text = if (hasNotificationAccess) {
-                                "MonoDeck reads active media sessions & Bluetooth/headphone audio."
+                                "Tap header [⇄] to cycle sessions, [◈ BT] to switch audio output."
                             } else {
                                 "Enable Notification Access for universal media controls."
                             },
@@ -415,6 +528,17 @@ fun MonoDeckSettingsScreen(
                         Text("Add Widget")
                     }
                 }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermission) {
+                    OutlinedButton(
+                        onClick = { btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Allow Bluetooth Battery % in Header")
+                    }
+                }
             }
 
             // 3. Music & Audio Apps
@@ -428,6 +552,20 @@ fun MonoDeckSettingsScreen(
                     selected = config.appDisplayStyle,
                     label = { it.label },
                     onSelect = { style -> updateConfig { it.copy(appDisplayStyle = style) } }
+                )
+
+                OptionLabel("App Dock Ordering")
+                OptionGrid(
+                    items = AppSortMode.entries,
+                    columns = 2,
+                    selected = config.appSortMode,
+                    label = { it.label },
+                    onSelect = { sort -> updateConfig { it.copy(appSortMode = sort) } }
+                )
+                Text(
+                    text = config.appSortMode.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
@@ -558,7 +696,7 @@ fun MonoDeckSettingsScreen(
             }
 
             // 4. ASCII & Layout Design
-            SectionHeader("ASCII & LAYOUT DESIGN")
+            SectionHeader("ASCII, ART & TYPOGRAPHY")
 
             FlatCard {
                 OptionLabel("Layout Size Mode")
@@ -578,7 +716,7 @@ fun MonoDeckSettingsScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-                OptionLabel("ASCII Album Art Style")
+                OptionLabel("Album Art Style")
                 OptionGrid(
                     items = AsciiArtStyle.entries,
                     columns = 2,
@@ -588,7 +726,7 @@ fun MonoDeckSettingsScreen(
                 )
 
                 if (config.asciiArtStyle != AsciiArtStyle.HIDDEN && config.asciiArtStyle != AsciiArtStyle.ACTUAL_THUMBNAIL) {
-                    OptionLabel("ASCII Art Resolution")
+                    OptionLabel("Art Resolution")
                     OptionGrid(
                         items = AsciiDetailLevel.entries,
                         columns = 3,
@@ -597,7 +735,7 @@ fun MonoDeckSettingsScreen(
                         onSelect = { lvl -> updateConfig { it.copy(asciiDetailLevel = lvl) } }
                     )
 
-                    OptionLabel("ASCII Art Color")
+                    OptionLabel("Art Color Mode")
                     OptionGrid(
                         items = AsciiColorMode.entries,
                         columns = 2,
@@ -614,6 +752,15 @@ fun MonoDeckSettingsScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
+                OptionLabel("Monospace Font")
+                OptionGrid(
+                    items = WidgetFont.entries,
+                    columns = 2,
+                    selected = config.widgetFont,
+                    label = { it.label },
+                    onSelect = { font -> updateConfig { it.copy(widgetFont = font) } }
+                )
+
                 OptionLabel("Border Frame Characters")
                 OptionGrid(
                     items = BorderStyle.entries,
@@ -628,6 +775,13 @@ fun MonoDeckSettingsScreen(
                     subtitle = "Render [█████░░░░░] & track timer in Now Playing",
                     checked = config.showProgressBar,
                     onCheckedChange = { checked -> updateConfig { it.copy(showProgressBar = checked) } }
+                )
+
+                SwitchRow(
+                    title = "ASCII Equalizer (▁▄█▆)",
+                    subtitle = "Show pulsing equalizer bars in header while playing",
+                    checked = config.showEqualizer,
+                    onCheckedChange = { checked -> updateConfig { it.copy(showEqualizer = checked) } }
                 )
             }
 
@@ -670,9 +824,25 @@ fun MonoDeckSettingsScreen(
             }
 
             // 6. Contextual Behavior
-            SectionHeader("CONTEXTUAL BEHAVIOR")
+            SectionHeader("CONTEXTUAL & AUDIOBOOK BEHAVIOR")
 
             FlatCard {
+                SwitchRow(
+                    title = "Smart Audiobook & Podcast Mode",
+                    subtitle = "Show playback speed (e.g. 1.6x) and rewind/forward badges for seek-only players",
+                    checked = config.smartAudiobookMode,
+                    onCheckedChange = { checked -> updateConfig { it.copy(smartAudiobookMode = checked) } }
+                )
+
+                SwitchRow(
+                    title = "Bluetooth Battery % in Header",
+                    subtitle = "Display connected earbuds/headset battery next to [◈ BT]",
+                    checked = config.showBtBattery,
+                    onCheckedChange = { checked -> updateConfig { it.copy(showBtBattery = checked) } }
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
                 OptionLabel("Idle State (When Nothing Plays)")
                 IdleMode.entries.forEach { idle ->
                     val selected = config.idleMode == idle
@@ -785,9 +955,6 @@ private fun FlatCard(
     }
 }
 
-/**
- * Clean, zero-horizontal-scroll grid of lightweight pills (no heavy M3 FilterChip overhead).
- */
 @Composable
 private fun <T> OptionGrid(
     items: List<T>,
@@ -796,7 +963,8 @@ private fun <T> OptionGrid(
     label: (T) -> String,
     onSelect: (T) -> Unit
 ) {
-    val rows = remember(items, columns) { items.chunked(columns) }
+    val safeCols = columns.coerceAtLeast(1)
+    val rows = remember(items, safeCols) { items.chunked(safeCols) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { rowItems ->
             Row(
@@ -811,7 +979,7 @@ private fun <T> OptionGrid(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                repeat(columns - rowItems.size) {
+                repeat(safeCols - rowItems.size) {
                     Spacer(Modifier.weight(1f))
                 }
             }

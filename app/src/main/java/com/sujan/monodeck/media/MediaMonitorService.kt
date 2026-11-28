@@ -32,10 +32,13 @@ class MediaMonitorService : NotificationListenerService() {
 
     private val registeredCallbacks = LinkedHashMap<MediaController, MediaController.Callback>()
     private var currentControllers: List<MediaController> = emptyList()
+    private var usableControllers: List<MediaController> = emptyList()
     private var activeController: MediaController? = null
     private var lastPlayingPackage: String? = null
+    private var manuallyPinnedPackage: String? = null
     private var optimisticTargetPlaying: Boolean? = null
     private var optimisticUntilMs: Long = 0L
+    private var eqTickCounter: Int = 0
 
     private val pauseTimeoutRunnable = Runnable {
         MonoDeckWidgetProvider.updateAllWidgets(this)
@@ -46,6 +49,7 @@ class MediaMonitorService : NotificationListenerService() {
             val controller = activeController
             val state = controller?.playbackState
             if (controller != null && MediaSessionRanker.isPlayingState(state?.state ?: PlaybackState.STATE_NONE)) {
+                eqTickCounter = (eqTickCounter + 1) % 6
                 publishControllerSnapshot(controller)
                 mainHandler.postDelayed(this, PROGRESS_TICK_MS)
             }
@@ -112,6 +116,7 @@ class MediaMonitorService : NotificationListenerService() {
         clearControllerCallbacks()
         runCatching { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) }
         currentControllers = emptyList()
+        usableControllers = emptyList()
         activeController = null
     }
 
@@ -131,6 +136,8 @@ class MediaMonitorService : NotificationListenerService() {
                 override fun onPlaybackStateChanged(state: PlaybackState?) {
                     if (MediaSessionRanker.isPlayingState(state?.state ?: PlaybackState.STATE_NONE)) {
                         lastPlayingPackage = controller.packageName
+                        manuallyPinnedPackage = null
+                        prefs.recordAppUsed(controller.packageName)
                     }
                     selectBestController(currentControllers)
                 }
@@ -167,11 +174,17 @@ class MediaMonitorService : NotificationListenerService() {
             )
         }
 
-        val bestIdx = MediaSessionRanker.pickBestIndex(candidates, lastPlayingPackage)
-        val best = bestIdx?.let { controllers.getOrNull(it) }
+        val orderedIndices = MediaSessionRanker.orderedUsableIndices(candidates, lastPlayingPackage)
+        usableControllers = orderedIndices.mapNotNull { controllers.getOrNull(it) }
+
+        val pinned = manuallyPinnedPackage?.let { pkg ->
+            usableControllers.firstOrNull { it.packageName == pkg }
+        }
+        val best = pinned ?: usableControllers.firstOrNull()
 
         activeController = best
         if (best == null) {
+            manuallyPinnedPackage = null
             DeckRuntimeStore.currentMedia = null
             mainHandler.removeCallbacks(progressTickRunnable)
             mainHandler.removeCallbacks(pauseTimeoutRunnable)
@@ -182,10 +195,25 @@ class MediaMonitorService : NotificationListenerService() {
         val bestPlaying = MediaSessionRanker.isPlayingState(best.playbackState?.state ?: PlaybackState.STATE_NONE)
         if (bestPlaying) {
             lastPlayingPackage = best.packageName
+            prefs.recordAppUsed(best.packageName)
             DeckRuntimeStore.manualAppsOverride = false
         }
 
         publishControllerSnapshot(best)
+    }
+
+    fun cycleNextSession() {
+        val list = usableControllers
+        if (list.size <= 1) return
+        val currentPkg = activeController?.packageName
+        val currentIdx = list.indexOfFirst { it.packageName == currentPkg }
+        val next = list[(currentIdx + 1) % list.size]
+        manuallyPinnedPackage = next.packageName
+        lastPlayingPackage = next.packageName
+        activeController = next
+        DeckRuntimeStore.manualAppsOverride = false
+        optimisticTargetPlaying = null
+        publishControllerSnapshot(next)
     }
 
     private fun publishControllerSnapshot(controller: MediaController) {
@@ -198,7 +226,6 @@ class MediaMonitorService : NotificationListenerService() {
                 optimisticTargetPlaying = null
                 rawPlaying
             } else {
-                // Keep optimistic UI state steady while player fades out/in
                 optimisticTargetPlaying!!
             }
         } else {
@@ -220,6 +247,19 @@ class MediaMonitorService : NotificationListenerService() {
 
         val durationMs = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
         val positionMs = computeEstimatedPosition(state, durationMs)
+        val speed = (state?.playbackSpeed ?: 1.0f).let { if (it > 0.1f) it else 1.0f }
+
+        // Detect audiobook / podcast seek-only sessions (no track skip, uses rewind/fast-forward)
+        val actions = state?.actions ?: 0L
+        val supportsSkip = (actions and (PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS)) != 0L
+        val customRewind = findRewindCustomAction(state)
+        val customForward = findForwardCustomAction(state)
+        val supportsSeek = (actions and (PlaybackState.ACTION_REWIND or PlaybackState.ACTION_FAST_FORWARD)) != 0L ||
+            customRewind != null || customForward != null
+        val isSeekOnly = !supportsSkip && supportsSeek
+
+        val rewindLabel = MediaSessionRanker.parseSeekLabel(customRewind?.name?.toString(), isForward = false)
+        val forwardLabel = MediaSessionRanker.parseSeekLabel(customForward?.name?.toString(), isForward = true)
 
         val rawArt: Bitmap? = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
@@ -244,13 +284,19 @@ class MediaMonitorService : NotificationListenerService() {
             durationMs = durationMs,
             albumArt = scaledArt,
             lastPausedAtMs = lastPausedAt,
-            updatedAtMs = now
+            updatedAtMs = now,
+            playbackSpeed = speed,
+            isSeekOnlyControls = isSeekOnly,
+            rewindLabel = rewindLabel,
+            forwardLabel = forwardLabel,
+            sessionCount = usableControllers.size.coerceAtLeast(1),
+            eqPhase = eqTickCounter
         )
 
         mainHandler.removeCallbacks(progressTickRunnable)
         mainHandler.removeCallbacks(pauseTimeoutRunnable)
         val config = prefs.load()
-        if (playing && config.showProgressBar && durationMs > 0L) {
+        if (playing && (config.showProgressBar || config.showEqualizer)) {
             mainHandler.postDelayed(progressTickRunnable, PROGRESS_TICK_MS)
         } else if (!playing && config.pauseTimeout != PauseTimeout.KEEP) {
             val remaining = (config.pauseTimeout.millis - (now - lastPausedAt)).coerceAtLeast(500L)
@@ -285,6 +331,20 @@ class MediaMonitorService : NotificationListenerService() {
             !md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE).isNullOrBlank()
     }
 
+    private fun findForwardCustomAction(pb: PlaybackState?): PlaybackState.CustomAction? {
+        return pb?.customActions?.firstOrNull { action ->
+            val name = action.name?.toString()?.lowercase().orEmpty()
+            name.contains("forward") || name.contains("next") || name.contains("skip")
+        }
+    }
+
+    private fun findRewindCustomAction(pb: PlaybackState?): PlaybackState.CustomAction? {
+        return pb?.customActions?.firstOrNull { action ->
+            val name = action.name?.toString()?.lowercase().orEmpty()
+            name.contains("rewind") || name.contains("prev") || name.contains("back")
+        }
+    }
+
     fun refreshSessionsNow() {
         val manager = sessionManager ?: return
         val component = ComponentName(this, MediaMonitorService::class.java)
@@ -306,7 +366,6 @@ class MediaMonitorService : NotificationListenerService() {
             optimisticTargetPlaying = targetPlaying
             optimisticUntilMs = now + 450L
 
-            // Optimistically flip the widget state immediately for zero-delay visual feedback
             if (currentSnapshot != null) {
                 DeckRuntimeStore.currentMedia = currentSnapshot.copy(
                     isPlaying = targetPlaying,
@@ -333,18 +392,10 @@ class MediaMonitorService : NotificationListenerService() {
         val pb = controller.playbackState
         val actions = pb?.actions ?: 0L
         when {
-            (actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L -> {
-                controller.transportControls.skipToNext()
-            }
-            (actions and PlaybackState.ACTION_FAST_FORWARD) != 0L -> {
-                controller.transportControls.fastForward()
-            }
+            (actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L -> controller.transportControls.skipToNext()
+            (actions and PlaybackState.ACTION_FAST_FORWARD) != 0L -> controller.transportControls.fastForward()
             else -> {
-                // Audiobook & podcast players (like Smart Audiobook Player) expose Fast Forward as a custom action
-                val custom = pb?.customActions?.firstOrNull { action ->
-                    val name = action.name?.toString()?.lowercase().orEmpty()
-                    name.contains("forward") || name.contains("next") || name.contains("skip")
-                }
+                val custom = findForwardCustomAction(pb)
                 if (custom != null) {
                     controller.transportControls.sendCustomAction(custom, custom.extras)
                 } else {
@@ -359,17 +410,10 @@ class MediaMonitorService : NotificationListenerService() {
         val pb = controller.playbackState
         val actions = pb?.actions ?: 0L
         when {
-            (actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L -> {
-                controller.transportControls.skipToPrevious()
-            }
-            (actions and PlaybackState.ACTION_REWIND) != 0L -> {
-                controller.transportControls.rewind()
-            }
+            (actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L -> controller.transportControls.skipToPrevious()
+            (actions and PlaybackState.ACTION_REWIND) != 0L -> controller.transportControls.rewind()
             else -> {
-                val custom = pb?.customActions?.firstOrNull { action ->
-                    val name = action.name?.toString()?.lowercase().orEmpty()
-                    name.contains("rewind") || name.contains("prev") || name.contains("back")
-                }
+                val custom = findRewindCustomAction(pb)
                 if (custom != null) {
                     controller.transportControls.sendCustomAction(custom, custom.extras)
                 } else {
@@ -380,7 +424,7 @@ class MediaMonitorService : NotificationListenerService() {
     }
 
     companion object {
-        private const val PROGRESS_TICK_MS = 10_000L
+        private const val PROGRESS_TICK_MS = 8_000L
 
         @Volatile
         var instance: MediaMonitorService? = null
@@ -395,13 +439,6 @@ class MediaMonitorService : NotificationListenerService() {
             return enabled.split(":").any {
                 it.equals(target, ignoreCase = true) || it.contains(context.packageName)
             }
-        }
-
-        fun launchPackage(context: Context, packageName: String) {
-            val intent = context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            } ?: return
-            runCatching { context.startActivity(intent) }
         }
     }
 }

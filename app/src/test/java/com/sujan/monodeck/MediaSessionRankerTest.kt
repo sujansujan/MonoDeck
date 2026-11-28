@@ -90,4 +90,18 @@ class MediaSessionRankerTest {
 
         assertNull(MediaSessionRanker.pickBestIndex(candidates, null))
     }
+
+    @Test
+    fun orderedUsableIndicesSupportsMultiSessionCyclingAndSeekLabelParsing() {
+        val candidates = listOf(
+            SessionCandidate(0, "app.ytm", PlaybackState.STATE_PAUSED, PlaybackState.ACTION_PLAY, true, 500L),
+            SessionCandidate(1, "app.audiobook", PlaybackState.STATE_PLAYING, PlaybackState.ACTION_PAUSE, true, 400L),
+            SessionCandidate(2, "app.dead", PlaybackState.STATE_ERROR, 0L, true, 900L)
+        )
+        assertEquals(listOf(1, 0), MediaSessionRanker.orderedUsableIndices(candidates, null))
+        assertEquals("-15s", MediaSessionRanker.parseSeekLabel("Rewind 15 seconds", isForward = false))
+        assertEquals("+30s", MediaSessionRanker.parseSeekLabel("Forward 30s", isForward = true))
+        assertEquals("↺", MediaSessionRanker.parseSeekLabel("Rewind", isForward = false))
+        assertEquals("↻", MediaSessionRanker.parseSeekLabel("Fast forward", isForward = true))
+    }
 }

@@ -22,7 +22,10 @@ class MainActivity : ComponentActivity() {
             AppWidgetManager.INVALID_APPWIDGET_ID
         ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
-        if (configureWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+        val isConfigureAction = intent?.action == AppWidgetManager.ACTION_APPWIDGET_CONFIGURE &&
+            configureWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID
+
+        if (isConfigureAction) {
             setResult(
                 RESULT_OK,
                 Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, configureWidgetId)
@@ -32,7 +35,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             MonoDeckTheme {
                 MonoDeckSettingsScreen(
-                    isWidgetConfigureFlow = configureWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID,
+                    initialWidgetId = configureWidgetId,
+                    isWidgetConfigureFlow = isConfigureAction,
                     onFinishConfigure = {
                         MonoDeckWidgetProvider.updateAllWidgets(this)
                         finish()

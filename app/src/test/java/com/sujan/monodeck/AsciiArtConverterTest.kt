@@ -86,6 +86,24 @@ class AsciiArtConverterTest {
     }
 
     @Test
+    fun halfBlockProduces2xVerticalPixelGrid() {
+        val pixels = gradientPixels(10, 10)
+        val grid = AsciiArtConverter.fromPixelsHalfBlock(
+            pixels = pixels,
+            pixelWidth = 10,
+            pixelHeight = 10,
+            cols = 8,
+            rows = 4,
+            colorMode = AsciiColorMode.FULL_COLOR,
+            isDarkSurface = true
+        )
+        assertEquals(4, grid.height)
+        assertEquals(8, grid.width)
+        assertNotNull(grid.rows[0][0].topArgb)
+        assertNotNull(grid.rows[0][0].bottomArgb)
+    }
+
+    @Test
     fun progressBarAndDurationFormatCleanly() {
         assertEquals("[█████░░░░░]", AsciiWidgetRenderer.buildAsciiProgressBar(0.5f, 10))
         assertEquals("[██████████]", AsciiWidgetRenderer.buildAsciiProgressBar(1.2f, 10))

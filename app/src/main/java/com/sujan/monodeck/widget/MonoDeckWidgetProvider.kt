@@ -10,17 +10,20 @@ import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import com.sujan.monodeck.R
+import com.sujan.monodeck.data.AudioDeviceState
 import com.sujan.monodeck.data.DeckPreferences
 import com.sujan.monodeck.data.DeckRuntimeStore
 import com.sujan.monodeck.data.DeckStateResolver
 import com.sujan.monodeck.data.MediaSnapshot
 import com.sujan.monodeck.data.MusicAppInfo
 import com.sujan.monodeck.data.MusicAppRepository
+import com.sujan.monodeck.data.PlayingDockMode
 import com.sujan.monodeck.data.ResolvedDeckMode
 import com.sujan.monodeck.media.AudioOutputMonitor
 import com.sujan.monodeck.media.MediaMonitorService
 import com.sujan.monodeck.render.AsciiWidgetRenderer
 import com.sujan.monodeck.ui.MainActivity
+import com.sujan.monodeck.ui.OutputSwitcherActivity
 
 class MonoDeckWidgetProvider : AppWidgetProvider() {
 
@@ -42,14 +45,19 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         updateWidgets(context, appWidgetManager, intArrayOf(appWidgetId))
     }
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        val prefs = DeckPreferences(context)
+        appWidgetIds.forEach { prefs.clearWidgetProfile(it) }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
-            ACTION_PLAY_PAUSE -> {
-                MediaMonitorService.instance?.handlePlayPause()
-            }
+            ACTION_PLAY_PAUSE -> MediaMonitorService.instance?.handlePlayPause()
             ACTION_NEXT -> MediaMonitorService.instance?.handleNext()
             ACTION_PREV -> MediaMonitorService.instance?.handlePrevious()
+            ACTION_CYCLE_SESSION -> MediaMonitorService.instance?.cycleNextSession()
             ACTION_TOGGLE_APPS -> {
                 DeckRuntimeStore.manualAppsOverride = true
                 updateAllWidgets(context)
@@ -77,15 +85,21 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         const val ACTION_PLAY_PAUSE = "com.sujan.monodeck.ACTION_PLAY_PAUSE"
         const val ACTION_NEXT = "com.sujan.monodeck.ACTION_NEXT"
         const val ACTION_PREV = "com.sujan.monodeck.ACTION_PREV"
+        const val ACTION_CYCLE_SESSION = "com.sujan.monodeck.ACTION_CYCLE_SESSION"
         const val ACTION_TOGGLE_APPS = "com.sujan.monodeck.ACTION_TOGGLE_APPS"
         const val ACTION_BACK_TO_MEDIA = "com.sujan.monodeck.ACTION_BACK_TO_MEDIA"
         const val ACTION_IDLE_TAP = "com.sujan.monodeck.ACTION_IDLE_TAP"
         const val ACTION_REFRESH = "com.sujan.monodeck.ACTION_REFRESH"
 
-        fun updateAllWidgets(context: Context) {
+        fun getPlacedWidgetIds(context: Context): IntArray {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, MonoDeckWidgetProvider::class.java)
-            val ids = appWidgetManager.getAppWidgetIds(component)
+            return appWidgetManager.getAppWidgetIds(component)
+        }
+
+        fun updateAllWidgets(context: Context) {
+            val appWidgetManager = AppWidgetManager.getInstance(context)
+            val ids = getPlacedWidgetIds(context)
             if (ids.isNotEmpty()) {
                 updateWidgets(context, appWidgetManager, ids)
             }
@@ -97,34 +111,42 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             appWidgetIds: IntArray
         ) {
             val prefs = DeckPreferences(context)
-            val config = prefs.load()
             val appRepo = MusicAppRepository(context)
             val hasAccess = MediaMonitorService.isNotificationAccessEnabled(context)
+            val mruMap = prefs.getAppMruMap()
 
             val audioState = runCatching { AudioOutputMonitor(context) {}.currentState() }
                 .getOrDefault(DeckRuntimeStore.audioDevice)
             DeckRuntimeStore.audioDevice = audioState
 
             val media = DeckRuntimeStore.currentMedia
-            val mode = DeckStateResolver.resolve(
-                config = config,
-                media = media,
-                audioDevice = audioState,
-                manualAppsOverride = DeckRuntimeStore.manualAppsOverride
-            )
-            val needApps = mode == ResolvedDeckMode.MUSIC_APPS ||
-                (mode == ResolvedDeckMode.NOW_PLAYING && config.playingDockMode != com.sujan.monodeck.data.PlayingDockMode.SEPARATE)
-            val apps = if (needApps) {
-                appRepo.getSelectedMusicApps(config)
-            } else {
-                emptyList()
-            }
+            var cachedAllApps: List<MusicAppInfo>? = null
 
             for (widgetId in appWidgetIds) {
+                // Per-widget independent profile (falls back to global default if uncustomized)
+                val config = prefs.loadForWidget(widgetId)
+                val mode = DeckStateResolver.resolve(
+                    config = config,
+                    media = media,
+                    audioDevice = audioState,
+                    manualAppsOverride = DeckRuntimeStore.manualAppsOverride
+                )
+
                 val options = appWidgetManager.getAppWidgetOptions(widgetId)
                 val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280).coerceAtLeast(180)
                 val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 130).coerceAtLeast(52)
                 val compact = DeckStateResolver.isCompactLayout(config.layoutMode, minH)
+
+                val needApps = mode == ResolvedDeckMode.MUSIC_APPS ||
+                    (mode == ResolvedDeckMode.NOW_PLAYING && !compact && config.playingDockMode != PlayingDockMode.SEPARATE)
+
+                val apps = if (needApps) {
+                    val all = cachedAllApps ?: appRepo.getAllLaunchableApps().also { cachedAllApps = it }
+                    appRepo.sortAndSelectApps(all, config, mruMap)
+                } else {
+                    emptyList()
+                }
+
                 val showDock = DeckStateResolver.shouldShowPlayingDock(
                     config = config,
                     audioDevice = audioState,
@@ -145,7 +167,18 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     hasNotificationAccess = hasAccess
                 )
 
-                val views = buildRemoteViews(context, mode, compact, showDock, config.maxAppsShown, media, apps, hasAccess, widgetId)
+                val views = buildRemoteViews(
+                    context = context,
+                    mode = mode,
+                    compact = compact,
+                    showDock = showDock,
+                    maxAppsShown = config.maxAppsShown,
+                    media = media,
+                    apps = apps,
+                    audioDevice = audioState,
+                    hasAccess = hasAccess,
+                    widgetId = widgetId
+                )
                 views.setImageViewBitmap(R.id.widget_canvas, bitmap)
                 appWidgetManager.updateAppWidget(widgetId, views)
             }
@@ -159,6 +192,7 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             maxAppsShown: Int,
             media: MediaSnapshot?,
             apps: List<MusicAppInfo>,
+            audioDevice: AudioDeviceState,
             hasAccess: Boolean,
             widgetId: Int
         ): RemoteViews {
@@ -169,6 +203,11 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                         packageName = media?.packageName,
                         requestCode = widgetId * 30 + 1
                     )
+                    val headerLeftIntent = if ((media?.sessionCount ?: 1) > 1) {
+                        actionIntent(context, ACTION_CYCLE_SESSION, widgetId * 30 + 7)
+                    } else {
+                        openAppIntent
+                    }
                     when {
                         compact -> RemoteViews(context.packageName, R.layout.widget_playing_compact).apply {
                             setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
@@ -180,11 +219,17 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                         showDock -> buildPlayingWithDockViews(
                             context = context,
                             openAppIntent = openAppIntent,
+                            headerLeftIntent = headerLeftIntent,
+                            headerRightIntent = if (audioDevice.isExternalAudioConnected) {
+                                outputSwitcherPendingIntent(context, widgetId * 30 + 8)
+                            } else {
+                                actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2)
+                            },
                             apps = apps.take(maxAppsShown.coerceAtMost(5)),
                             widgetId = widgetId
                         )
                         else -> RemoteViews(context.packageName, R.layout.widget_playing_full).apply {
-                            setOnClickPendingIntent(R.id.btn_open_app_header, openAppIntent)
+                            setOnClickPendingIntent(R.id.btn_open_app_header, headerLeftIntent)
                             setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2))
                             setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
                             setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 30 + 4))
@@ -205,7 +250,7 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 ResolvedDeckMode.IDLE_STEALTH -> {
                     RemoteViews(context.packageName, R.layout.widget_idle).apply {
                         val tapIntent = if (!hasAccess) {
-                            settingsPendingIntent(context, widgetId * 30 + 1)
+                            settingsPendingIntent(context, widgetId, widgetId * 30 + 1)
                         } else {
                             actionIntent(context, ACTION_IDLE_TAP, widgetId * 30 + 1)
                         }
@@ -218,12 +263,14 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         private fun buildPlayingWithDockViews(
             context: Context,
             openAppIntent: PendingIntent,
+            headerLeftIntent: PendingIntent,
+            headerRightIntent: PendingIntent,
             apps: List<MusicAppInfo>,
             widgetId: Int
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_playing_full_with_dock)
-            views.setOnClickPendingIntent(R.id.btn_open_app_header, openAppIntent)
-            views.setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2))
+            views.setOnClickPendingIntent(R.id.btn_open_app_header, headerLeftIntent)
+            views.setOnClickPendingIntent(R.id.btn_toggle_apps, headerRightIntent)
             views.setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
             views.setOnClickPendingIntent(R.id.btn_open_app_meta, openAppIntent)
             views.setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 30 + 4))
@@ -267,13 +314,13 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             widgetId: Int
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_apps_full)
-            views.setOnClickPendingIntent(R.id.btn_open_settings, settingsPendingIntent(context, widgetId * 30 + 1))
+            views.setOnClickPendingIntent(R.id.btn_open_settings, settingsPendingIntent(context, widgetId, widgetId * 30 + 1))
             views.setOnClickPendingIntent(
                 R.id.btn_back_to_media,
                 if (canReturnToMedia) {
                     actionIntent(context, ACTION_BACK_TO_MEDIA, widgetId * 30 + 2)
                 } else {
-                    settingsPendingIntent(context, widgetId * 30 + 2)
+                    settingsPendingIntent(context, widgetId, widgetId * 30 + 2)
                 }
             )
 
@@ -302,13 +349,13 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             widgetId: Int
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_apps_compact)
-            views.setOnClickPendingIntent(R.id.btn_open_settings, settingsPendingIntent(context, widgetId * 30 + 1))
+            views.setOnClickPendingIntent(R.id.btn_open_settings, settingsPendingIntent(context, widgetId, widgetId * 30 + 1))
             views.setOnClickPendingIntent(
                 R.id.btn_back_to_media,
                 if (canReturnToMedia) {
                     actionIntent(context, ACTION_BACK_TO_MEDIA, widgetId * 30 + 2)
                 } else {
-                    settingsPendingIntent(context, widgetId * 30 + 2)
+                    settingsPendingIntent(context, widgetId, widgetId * 30 + 2)
                 }
             )
 
@@ -328,7 +375,6 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 val app = rowApps.getOrNull(idx)
                 if (app != null) {
                     views.setViewVisibility(viewId, View.VISIBLE)
-                    // Direct Activity PendingIntent bypasses Android 14+ / HyperOS background launch blocks
                     views.setOnClickPendingIntent(
                         viewId,
                         launchAppActivityIntent(context, app.packageName, requestBase + idx)
@@ -344,6 +390,18 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 this.action = action
             }
             return PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        private fun outputSwitcherPendingIntent(context: Context, requestCode: Int): PendingIntent {
+            val intent = Intent(context, OutputSwitcherActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return PendingIntent.getActivity(
                 context,
                 requestCode,
                 intent,
@@ -376,9 +434,10 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun settingsPendingIntent(context: Context, requestCode: Int): PendingIntent {
+        private fun settingsPendingIntent(context: Context, widgetId: Int, requestCode: Int): PendingIntent {
             val intent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
             }
             return PendingIntent.getActivity(
                 context,

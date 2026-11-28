@@ -18,6 +18,20 @@ data class AsciiGrid(
     val width: Int get() = rows.firstOrNull()?.size ?: 0
 }
 
+data class HalfBlockCell(
+    val topArgb: Int?,
+    val bottomArgb: Int?,
+    val topIntensity: Float,
+    val bottomIntensity: Float
+)
+
+data class HalfBlockGrid(
+    val rows: List<List<HalfBlockCell>>
+) {
+    val height: Int get() = rows.size
+    val width: Int get() = rows.firstOrNull()?.size ?: 0
+}
+
 object AsciiArtConverter {
 
     private val BLOCK_RAMP = charArrayOf(' ', '·', '░', '▒', '▓', '█')
@@ -43,6 +57,93 @@ object AsciiArtConverter {
     )
 
     private val gridCache = LinkedHashMap<CacheKey, AsciiGrid>(8, 0.75f, true)
+    private val halfBlockCache = LinkedHashMap<CacheKey, HalfBlockGrid>(8, 0.75f, true)
+
+    fun fromBitmapHalfBlock(
+        bitmap: Bitmap?,
+        cols: Int,
+        rows: Int,
+        colorMode: AsciiColorMode,
+        isDarkSurface: Boolean
+    ): HalfBlockGrid {
+        if (bitmap == null || cols <= 0 || rows <= 0) {
+            return HalfBlockGrid(emptyList())
+        }
+        val key = CacheKey(
+            bitmapId = System.identityHashCode(bitmap),
+            bitmapW = bitmap.width,
+            bitmapH = bitmap.height,
+            cols = cols,
+            rows = rows,
+            style = AsciiArtStyle.HALF_BLOCK,
+            colorMode = colorMode,
+            isDark = isDarkSurface
+        )
+        synchronized(halfBlockCache) {
+            halfBlockCache[key]?.let { return it }
+        }
+
+        val targetW = cols
+        val targetH = rows * 2
+        val scaled = runCatching { Bitmap.createScaledBitmap(bitmap, targetW, targetH, true) }.getOrNull()
+            ?: return HalfBlockGrid(emptyList())
+
+        val pixels = IntArray(targetW * targetH)
+        scaled.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+        if (scaled !== bitmap) scaled.recycle()
+
+        val result = fromPixelsHalfBlock(pixels, targetW, targetH, cols, rows, colorMode, isDarkSurface)
+        synchronized(halfBlockCache) {
+            halfBlockCache[key] = result
+            if (halfBlockCache.size > 6) {
+                halfBlockCache.keys.firstOrNull()?.let { halfBlockCache.remove(it) }
+            }
+        }
+        return result
+    }
+
+    fun fromPixelsHalfBlock(
+        pixels: IntArray,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        cols: Int,
+        rows: Int,
+        colorMode: AsciiColorMode,
+        isDarkSurface: Boolean
+    ): HalfBlockGrid {
+        if (cols <= 0 || rows <= 0 || pixelWidth <= 0 || pixelHeight <= 0) {
+            return HalfBlockGrid(emptyList())
+        }
+        var minLum = 1f
+        var maxLum = 0f
+        for (p in pixels) {
+            val l = luminance(p)
+            if (l < minLum) minLum = l
+            if (l > maxLum) maxLum = l
+        }
+        val span = (maxLum - minLum).coerceAtLeast(0.25f)
+
+        val outRows = ArrayList<List<HalfBlockCell>>(rows)
+        for (r in 0 until rows) {
+            val pyTop = (((r * 2) + 0.5f) * pixelHeight / (rows * 2)).toInt().coerceIn(0, pixelHeight - 1)
+            val pyBot = (((r * 2 + 1) + 0.5f) * pixelHeight / (rows * 2)).toInt().coerceIn(0, pixelHeight - 1)
+            val line = ArrayList<HalfBlockCell>(cols)
+            for (c in 0 until cols) {
+                val px = ((c + 0.5f) * pixelWidth / cols).toInt().coerceIn(0, pixelWidth - 1)
+                val topPx = pixels[pyTop * pixelWidth + px]
+                val botPx = pixels[pyBot * pixelWidth + px]
+                val topNorm = ((luminance(topPx) - minLum) / span).coerceIn(0f, 1f)
+                val botNorm = ((luminance(botPx) - minLum) / span).coerceIn(0f, 1f)
+                val topDens = if (isDarkSurface) topNorm else (1f - topNorm)
+                val botDens = if (isDarkSurface) botNorm else (1f - botNorm)
+                val topCol = if (colorMode == AsciiColorMode.FULL_COLOR) boostForSurface(topPx, isDarkSurface) else null
+                val botCol = if (colorMode == AsciiColorMode.FULL_COLOR) boostForSurface(botPx, isDarkSurface) else null
+                line.add(HalfBlockCell(topCol, botCol, topDens, botDens))
+            }
+            outRows.add(line)
+        }
+        return HalfBlockGrid(outRows)
+    }
 
     fun fromBitmap(
         bitmap: Bitmap?,
@@ -52,7 +153,11 @@ object AsciiArtConverter {
         colorMode: AsciiColorMode,
         isDarkSurface: Boolean
     ): AsciiGrid {
-        if (style == AsciiArtStyle.HIDDEN || style == AsciiArtStyle.ACTUAL_THUMBNAIL || cols <= 0 || rows <= 0) {
+        if (style == AsciiArtStyle.HIDDEN ||
+            style == AsciiArtStyle.ACTUAL_THUMBNAIL ||
+            style == AsciiArtStyle.HALF_BLOCK ||
+            cols <= 0 || rows <= 0
+        ) {
             return AsciiGrid(emptyList())
         }
         if (bitmap == null) {
@@ -132,6 +237,7 @@ object AsciiArtConverter {
             AsciiArtStyle.BRAILLE -> renderBraille(
                 pixels, pixelWidth, pixelHeight, cols, rows, colorMode, isDarkSurface
             )
+            AsciiArtStyle.HALF_BLOCK,
             AsciiArtStyle.ACTUAL_THUMBNAIL,
             AsciiArtStyle.HIDDEN -> AsciiGrid(emptyList())
         }

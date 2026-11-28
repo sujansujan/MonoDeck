@@ -14,15 +14,15 @@
 
 ## Features
 
-- **Universal Media Controls:** Hooks into Android's `MediaSessionManager` via `NotificationListenerService` so it works with Spotify, YouTube Music, Apple Music, Pocket Casts, VLC, Auxio, Symfonium, Plexamp, InnerTune/Metrolist, browser audio, and more.
-- **Contextual Headphone / Audio Detection:** Automatically surfaces your music & podcast apps the moment wired headphones, USB DACs, or Bluetooth audio devices connect (`AudioDeviceCallback`).
-- **Auto-Discovery + Full App Picker:** Auto-detects installed audio apps via `CATEGORY_APP_MUSIC` and `MediaBrowserService`, and lets you search, pin, and reorder *any* installed app.
-- **Responsive Layouts (All Options Included):**
-  - `Auto (Responsive)` — adapts smoothly between `4×1` compact and `4×2` full cards as you resize
-  - `Compact (4×1)` or `Full (4×2)` forced modes
-- **ASCII Album Art Engine:**
-  - **Styles:** Block Shade (`░▒▓█`), Classic ASCII (`@#*+.`), Braille Dots (`⣿`), or Hidden
-  - **Color Modes:** Material You Monochrome or Full-Color ASCII
+- **Universal Media Controls & Multi-Session Switcher:** Hooks into Android's `MediaSessionManager` via `NotificationListenerService` with 1-tap `[⇄]` header cycling between multiple open players (Spotify, YT Music, Smart Audiobook Player, Podcastify, VLC, etc.).
+- **Contextual Headphone / Bluetooth Dock & Output Switcher:** Automatically reveals an integrated Music Apps dock inside the `4×2` player when wired, USB, or Bluetooth audio connects, displays Bluetooth battery `%` (`[◈ BUDS 85%]`), and opens Android's native Audio Output Switcher on tap.
+- **Smart Audiobook & Podcast Mode:** Automatically surfaces playback speed (`1.6x`) and switches skip buttons to rewind/forward labels (`[-15s]` / `[+30s]` / `[↺]` / `[↻]`) for seek-only players.
+- **Flexible App Dock:** Choose between **App Icons**, **Material Icons**, **Icon + Text**, or **ASCII Text**, and sort by custom pinned order or **Most Recently Used** automatically.
+- **Album Art & Retro Typography:**
+  - **Art Styles:** Block Shade (`░▒▓█`), Classic ASCII (`@#*+.`), Braille Dots (`⣿`), Half-Block Pixel Art (`▀▄`), Actual Thumbnail (`img`), or Hidden
+  - **Resolution & Color:** Retro / High / Ultra detail in Material You Monochrome or Full Color
+  - **Fonts & Equalizer:** System Mono, JetBrains Mono, IBM Plex Mono, or VT323 CRT + pulsing ASCII equalizer (`▁▄█▆`)
+- **Per-Widget Independent Profiles:** Customize multiple placed widgets independently (e.g., a `4×1` stealth bar on your main screen and a `4×2` full dock on another).
 - **Material You Dynamic Theming:**
   - Follows Android 12+ wallpaper colors automatically (or extracts a readable accent color from the playing album art)
   - Solid, Translucent, Subtle Frost, or Transparent Wireframe backgrounds

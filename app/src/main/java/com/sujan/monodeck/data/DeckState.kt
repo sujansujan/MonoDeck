@@ -12,7 +12,13 @@ data class MediaSnapshot(
     val durationMs: Long,
     val albumArt: Bitmap? = null,
     val lastPausedAtMs: Long = 0L,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val playbackSpeed: Float = 1.0f,
+    val isSeekOnlyControls: Boolean = false,
+    val rewindLabel: String = "↺",
+    val forwardLabel: String = "↻",
+    val sessionCount: Int = 1,
+    val eqPhase: Int = 0
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
@@ -26,7 +32,8 @@ data class MusicAppInfo(
 
 data class AudioDeviceState(
     val isExternalAudioConnected: Boolean = false,
-    val deviceLabel: String = "AUDIO"
+    val deviceLabel: String = "AUDIO",
+    val batteryLevel: Int? = null
 )
 
 enum class ResolvedDeckMode {
@@ -101,10 +108,6 @@ object DeckStateResolver {
     }
 }
 
-/**
- * Thread-safe in-process runtime snapshot shared between MediaMonitorService,
- * MonoDeckWidgetProvider, and the companion preview UI.
- */
 object DeckRuntimeStore {
     @Volatile
     var currentMedia: MediaSnapshot? = null

@@ -7,22 +7,37 @@ import android.os.Build
 
 class MusicAppRepository(private val context: Context) {
 
-    fun getSelectedMusicApps(config: DeckConfig): List<MusicAppInfo> {
+    fun getSelectedMusicApps(
+        config: DeckConfig,
+        mruTimestamps: Map<String, Long> = emptyMap()
+    ): List<MusicAppInfo> {
         val allApps = getAllLaunchableApps()
+        return sortAndSelectApps(allApps, config, mruTimestamps)
+    }
+
+    fun sortAndSelectApps(
+        allApps: List<MusicAppInfo>,
+        config: DeckConfig,
+        mruTimestamps: Map<String, Long> = emptyMap()
+    ): List<MusicAppInfo> {
         val byPackage = allApps.associateBy { it.packageName }
 
-        if (config.hasCustomizedApps) {
-            val selected = config.pinnedPackages.mapNotNull { byPackage[it] }
-            return selected.take(config.maxAppsShown)
+        val baseList = if (config.hasCustomizedApps) {
+            config.pinnedPackages.mapNotNull { byPackage[it] }
+        } else {
+            val detected = allApps.filter { it.isDetectedAudioApp }
+            if (detected.isNotEmpty()) detected else allApps
         }
 
-        // First-run smart auto-discovery: surface installed music/podcast apps automatically
-        val detected = allApps.filter { it.isDetectedAudioApp }
-        return if (detected.isNotEmpty()) {
-            detected.take(config.maxAppsShown)
+        val ordered = if (config.appSortMode == AppSortMode.RECENTLY_USED && mruTimestamps.isNotEmpty()) {
+            baseList.sortedWith(
+                compareByDescending<MusicAppInfo> { mruTimestamps[it.packageName] ?: 0L }
+            )
         } else {
-            allApps.take(config.maxAppsShown)
+            baseList
         }
+
+        return ordered.take(config.maxAppsShown)
     }
 
     fun getAllLaunchableApps(): List<MusicAppInfo> {
