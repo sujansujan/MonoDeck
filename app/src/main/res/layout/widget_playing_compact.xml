@@ -20,6 +20,8 @@
             android:id="@+id/btn_open_app"
             android:layout_width="0dp"
             android:layout_height="match_parent"
+            android:layout_marginVertical="8dp"
+            android:layout_marginStart="8dp"
             android:layout_weight="0.56"
             android:background="@drawable/widget_touch_ripple"
             android:contentDescription="Open active media app" />
@@ -27,41 +29,66 @@
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
+            android:layout_marginEnd="6dp"
             android:layout_weight="0.44"
             android:orientation="horizontal"
             android:weightSum="3.8">
 
-            <TextView
-                android:id="@+id/btn_prev"
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1.0"
-                android:background="@drawable/widget_touch_ripple"
-                android:contentDescription="Previous track" />
+                android:layout_weight="1.0">
 
-            <TextView
-                android:id="@+id/btn_play_pause"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1.0"
-                android:background="@drawable/widget_touch_ripple"
-                android:contentDescription="Play or pause" />
+                <TextView
+                    android:id="@+id/btn_prev"
+                    android:layout_width="30dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Previous track" />
+            </FrameLayout>
 
-            <TextView
-                android:id="@+id/btn_next"
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="1.0"
-                android:background="@drawable/widget_touch_ripple"
-                android:contentDescription="Next track" />
+                android:layout_weight="1.0">
 
-            <TextView
-                android:id="@+id/btn_toggle_apps"
+                <TextView
+                    android:id="@+id/btn_play_pause"
+                    android:layout_width="32dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Play or pause" />
+            </FrameLayout>
+
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="0.8"
-                android:background="@drawable/widget_touch_ripple"
-                android:contentDescription="Show music apps" />
+                android:layout_weight="1.0">
+
+                <TextView
+                    android:id="@+id/btn_next"
+                    android:layout_width="30dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Next track" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.8">
+
+                <TextView
+                    android:id="@+id/btn_toggle_apps"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Show music apps" />
+            </FrameLayout>
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

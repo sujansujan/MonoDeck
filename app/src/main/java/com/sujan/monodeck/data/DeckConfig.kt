@@ -21,6 +21,12 @@ enum class AsciiColorMode(val label: String) {
     FULL_COLOR("Full Color ASCII")
 }
 
+enum class AsciiDetailLevel(val label: String, val rowsFull: Int, val rowsCompact: Int) {
+    RETRO("Retro", 7, 4),
+    HIGH("High Detail", 13, 6),
+    ULTRA("Ultra Detail", 18, 8)
+}
+
 enum class ColorSource(val label: String, val description: String) {
     MATERIAL_YOU("Material You", "Follows your Android wallpaper dynamic palette"),
     ALBUM_ACCENT("Album Art Accent", "Tints accent from playing track art, falls back to Material You")
@@ -73,6 +79,7 @@ data class DeckConfig(
     val layoutMode: LayoutMode = LayoutMode.AUTO,
     val asciiArtStyle: AsciiArtStyle = AsciiArtStyle.BLOCK_SHADE,
     val asciiColorMode: AsciiColorMode = AsciiColorMode.MONOCHROME,
+    val asciiDetailLevel: AsciiDetailLevel = AsciiDetailLevel.HIGH,
     val colorSource: ColorSource = ColorSource.MATERIAL_YOU,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.TRANSLUCENT,
@@ -97,6 +104,7 @@ class DeckPreferences(context: Context) {
             layoutMode = enumOrDefault(prefs.getString(KEY_LAYOUT_MODE, null), LayoutMode.AUTO),
             asciiArtStyle = enumOrDefault(prefs.getString(KEY_ART_STYLE, null), AsciiArtStyle.BLOCK_SHADE),
             asciiColorMode = enumOrDefault(prefs.getString(KEY_ART_COLOR_MODE, null), AsciiColorMode.MONOCHROME),
+            asciiDetailLevel = enumOrDefault(prefs.getString(KEY_ART_DETAIL, null), AsciiDetailLevel.HIGH),
             colorSource = enumOrDefault(prefs.getString(KEY_COLOR_SOURCE, null), ColorSource.MATERIAL_YOU),
             themeMode = enumOrDefault(prefs.getString(KEY_THEME_MODE, null), ThemeMode.SYSTEM),
             backgroundStyle = enumOrDefault(prefs.getString(KEY_BG_STYLE, null), BackgroundStyle.TRANSLUCENT),
@@ -116,6 +124,7 @@ class DeckPreferences(context: Context) {
             .putString(KEY_LAYOUT_MODE, config.layoutMode.name)
             .putString(KEY_ART_STYLE, config.asciiArtStyle.name)
             .putString(KEY_ART_COLOR_MODE, config.asciiColorMode.name)
+            .putString(KEY_ART_DETAIL, config.asciiDetailLevel.name)
             .putString(KEY_COLOR_SOURCE, config.colorSource.name)
             .putString(KEY_THEME_MODE, config.themeMode.name)
             .putString(KEY_BG_STYLE, config.backgroundStyle.name)
@@ -140,6 +149,7 @@ class DeckPreferences(context: Context) {
         private const val KEY_LAYOUT_MODE = "layout_mode"
         private const val KEY_ART_STYLE = "art_style"
         private const val KEY_ART_COLOR_MODE = "art_color_mode"
+        private const val KEY_ART_DETAIL = "art_detail"
         private const val KEY_COLOR_SOURCE = "color_source"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_BG_STYLE = "bg_style"

@@ -52,7 +52,6 @@ object AsciiWidgetRenderer {
             return bitmap
         }
 
-        // Draw Material You card backdrop (solid / translucent / transparent)
         if (config.backgroundStyle != BackgroundStyle.TRANSPARENT) {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = palette.background
@@ -109,37 +108,39 @@ object AsciiWidgetRenderer {
         val innerW = w - pad * 2f
         val innerH = h - pad * 2f
 
-        val textSize = (innerH / 8.2f).coerceIn(10.5f * density, 14.5f * density)
+        val textSize = (innerH / 8.4f).coerceIn(10.5f * density, 14f * density)
         val monoPaint = createMonoPaint(textSize, palette.textPrimary, palette.shadowColor)
         val cellW = monoPaint.measureText("M")
         val cols = (innerW / cellW).toInt().coerceAtLeast(24)
 
         val originX = (w - cols * cellW) / 2f
-        val topY = pad + textSize * 0.95f
-        val bottomY = h - pad - textSize * 0.25f
+        val topY = pad + textSize * 0.92f
+        val bottomY = h - pad - textSize * 0.22f
 
-        // Proportional bands matching widget_playing_full.xml (0.22 / 0.50 / 0.28)
-        val headerTag = " ${if (media.isPlaying) "♪" else "▪"} ${media.appLabel.uppercase().take(12)} "
+        // Matches widget_playing_full.xml weights: header 0.20, body 0.54, controls 0.26
+        val headerTag = " ${if (media.isPlaying) "♪" else "▪"} ${media.appLabel.uppercase().take(14)} "
         val rightTag = " APPS "
         drawFrameHeader(canvas, originX, topY, cols, cellW, b, headerTag, rightTag, monoPaint, palette)
 
-        val dividerY = h * 0.72f
+        val dividerY = h * 0.74f
         drawHorizontalDivider(canvas, originX, dividerY, cols, cellW, b, monoPaint, palette)
         drawFrameBottom(canvas, originX, bottomY, cols, cellW, b, monoPaint, palette)
-
-        // Side vertical bars along the frame
         drawVerticalRails(canvas, originX, topY, bottomY, dividerY, cols, cellW, textSize, b, monoPaint, palette)
 
-        // Middle content zone (from header down to divider)
-        val bodyTop = topY + textSize * 0.65f
-        val bodyBottom = dividerY - textSize * 0.55f
-        val bodyH = (bodyBottom - bodyTop).coerceAtLeast(textSize * 2.4f)
+        // Middle body zone: high-resolution square ASCII album art on left + track metadata on right
+        val bodyTop = topY + textSize * 0.42f
+        val bodyBottom = dividerY - textSize * 0.45f
+        val bodyH = (bodyBottom - bodyTop).coerceAtLeast(textSize * 3f)
 
         val showArt = config.asciiArtStyle != AsciiArtStyle.HIDDEN
-        val artCols = if (showArt) ((cols - 4) * 0.24f).toInt().coerceIn(5, 9) else 0
-        val artRows = if (showArt) (bodyH / (textSize * 0.92f)).toInt().coerceIn(3, 5) else 0
+        val artBoxSize = (bodyH * 0.94f).coerceAtMost(innerW * 0.36f)
+        val artLeftX = originX + cellW * 1.6f
+        val artTopY = bodyTop + (bodyH - artBoxSize) / 2f
 
         if (showArt) {
+            val artRows = config.asciiDetailLevel.rowsFull
+            // Monospace glyph aspect ratio (~0.60 w/h) -> cols ≈ rows * 1.65 keeps album art cleanly square
+            val artCols = (artRows * 1.65f).roundToInt().coerceAtLeast(8)
             val grid = AsciiArtConverter.fromBitmap(
                 bitmap = media.albumArt,
                 cols = artCols,
@@ -148,45 +149,54 @@ object AsciiWidgetRenderer {
                 colorMode = config.asciiColorMode,
                 isDarkSurface = palette.isDark
             )
-            val artStartX = originX + cellW * 2f
-            val artLineH = bodyH / artRows.toFloat()
-            val artStartY = bodyTop + artLineH * 0.78f
-            drawAsciiArt(canvas, grid, artStartX, artStartY, cellW, artLineH, textSize * 0.94f, palette)
+            drawHighResAsciiArtBox(
+                canvas = canvas,
+                grid = grid,
+                left = artLeftX,
+                top = artTopY,
+                boxWidth = artBoxSize,
+                boxHeight = artBoxSize,
+                palette = palette
+            )
         }
 
-        val textStartCol = if (showArt) (artCols + 4) else 2
-        val maxTextCols = (cols - textStartCol - 2).coerceAtLeast(8)
-        val textX = originX + textStartCol * cellW
+        val textX = if (showArt) (artLeftX + artBoxSize + cellW * 1.4f) else (originX + cellW * 2f)
+        val textRightLimit = originX + (cols - 1.5f) * cellW
+        val maxTextCols = ((textRightLimit - textX) / cellW).toInt().coerceAtLeast(8)
 
-        val titlePaint = createMonoPaint(textSize * 1.06f, palette.textPrimary, palette.shadowColor, bold = true)
-        val artistPaint = createMonoPaint(textSize * 0.94f, palette.textSecondary, palette.shadowColor)
-        val metaPaint = createMonoPaint(textSize * 0.88f, palette.accent, palette.shadowColor)
+        val titlePaint = createMonoPaint(textSize * 1.04f, palette.textPrimary, palette.shadowColor, bold = true)
+        val artistPaint = createMonoPaint(textSize * 0.90f, palette.textSecondary, palette.shadowColor)
+        val metaPaint = createMonoPaint(textSize * 0.84f, palette.accent, palette.shadowColor)
 
         val showProg = config.showProgressBar && media.durationMs > 0L
         if (showProg) {
-            canvas.drawText(truncate(media.title, maxTextCols), textX, bodyTop + bodyH * 0.26f, titlePaint)
+            canvas.drawText(truncate(media.title, maxTextCols), textX, bodyTop + bodyH * 0.28f, titlePaint)
             canvas.drawText(truncate(media.artist.ifBlank { media.appLabel }, maxTextCols), textX, bodyTop + bodyH * 0.56f, artistPaint)
 
             val timeLabel = formatDuration(media.positionMs)
-            val barChars = (maxTextCols - timeLabel.length - 3).coerceIn(5, 16)
+            val barChars = (maxTextCols - timeLabel.length - 3).coerceIn(5, 14)
             val bar = buildAsciiProgressBar(media.progressFraction, barChars)
-            canvas.drawText("$bar $timeLabel", textX, bodyTop + bodyH * 0.86f, metaPaint)
+            canvas.drawText("$bar $timeLabel", textX, bodyTop + bodyH * 0.85f, metaPaint)
         } else {
-            canvas.drawText(truncate(media.title, maxTextCols), textX, bodyTop + bodyH * 0.38f, titlePaint)
+            canvas.drawText(truncate(media.title, maxTextCols), textX, bodyTop + bodyH * 0.40f, titlePaint)
             canvas.drawText(truncate(media.artist.ifBlank { media.appLabel }, maxTextCols), textX, bodyTop + bodyH * 0.72f, artistPaint)
         }
 
-        // Bottom control bar matching 3 equal columns (prev | play/pause | next)
-        val controlsCenterY = (dividerY + bottomY) * 0.5f + textSize * 0.22f
-        val ctrlPaint = createMonoPaint(textSize * 1.02f, palette.textPrimary, palette.shadowColor, bold = true)
-        val activeCtrlPaint = createMonoPaint(textSize * 1.04f, palette.accent, palette.shadowColor, bold = true)
+        // Bottom controls aligned dead-center with the 0.26-weight row (center = h * 0.87)
+        val controlsBandCenterY = h * 0.865f
+        val textBaselineY = controlsBandCenterY + textSize * 0.34f
+        val ctrlPaint = createMonoPaint(textSize * 1.0f, palette.textPrimary, palette.shadowColor, bold = true)
+        val activeCtrlPaint = createMonoPaint(textSize * 1.02f, palette.accent, palette.shadowColor, bold = true)
 
         val playLabel = if (media.isPlaying) "[ || ]" else "[ ▶  ]"
         val colW = w / 3f
-        drawCentered(canvas, "[ << ]", colW * 0.5f, controlsCenterY, ctrlPaint)
-        drawControlPill(canvas, colW * 1.5f, controlsCenterY - textSize * 0.32f, cellW * 7.2f, textSize * 1.25f, density, palette)
-        drawCentered(canvas, playLabel, colW * 1.5f, controlsCenterY, activeCtrlPaint)
-        drawCentered(canvas, "[ >> ]", colW * 2.5f, controlsCenterY, ctrlPaint)
+        val pillW = (cellW * 7.2f).coerceAtMost(colW * 0.78f)
+        val pillH = textSize * 1.48f
+
+        drawCentered(canvas, "[ << ]", colW * 0.5f, textBaselineY, ctrlPaint)
+        drawControlPill(canvas, colW * 1.5f, controlsBandCenterY, pillW, pillH, density, palette)
+        drawCentered(canvas, playLabel, colW * 1.5f, textBaselineY, activeCtrlPaint)
+        drawCentered(canvas, "[ >> ]", colW * 2.5f, textBaselineY, ctrlPaint)
     }
 
     private fun drawNowPlayingCompact(
@@ -199,51 +209,61 @@ object AsciiWidgetRenderer {
         media: MediaSnapshot
     ) {
         val b = config.borderStyle
-        val pad = 6f * density
+        val pad = 5f * density
         val innerW = w - pad * 2f
         val innerH = h - pad * 2f
 
-        val textSize = (innerH / 4.2f).coerceIn(10f * density, 13.5f * density)
+        val textSize = (innerH / 4.3f).coerceIn(9.5f * density, 13f * density)
         val monoPaint = createMonoPaint(textSize, palette.textPrimary, palette.shadowColor)
         val cellW = monoPaint.measureText("M")
         val cols = (innerW / cellW).toInt().coerceAtLeast(24)
 
         val originX = (w - cols * cellW) / 2f
-        val topY = pad + textSize * 0.9f
-        val bottomY = h - pad - textSize * 0.2f
+        val topY = pad + textSize * 0.88f
+        val bottomY = h - pad - textSize * 0.18f
 
         val headerTag = " ${if (media.isPlaying) "♪" else "▪"} ${media.appLabel.uppercase().take(10)} "
         drawFrameHeader(canvas, originX, topY, cols, cellW, b, headerTag, null, monoPaint, palette)
         drawFrameBottom(canvas, originX, bottomY, cols, cellW, b, monoPaint, palette)
         drawVerticalRails(canvas, originX, topY, bottomY, null, cols, cellW, textSize, b, monoPaint, palette)
 
-        val contentTop = topY + textSize * 0.4f
-        val contentBottom = bottomY - textSize * 0.5f
+        val contentTop = topY + textSize * 0.25f
+        val contentBottom = bottomY - textSize * 0.45f
+        val contentH = (contentBottom - contentTop).coerceAtLeast(textSize * 1.8f)
         val midY = (contentTop + contentBottom) * 0.5f
 
-        // Left 56% matches widget_playing_compact.xml
         val leftEndPx = w * 0.56f
-        val showArt = config.asciiArtStyle != AsciiArtStyle.HIDDEN && cols >= 28
-        var textX = originX + cellW * 2f
+        val showArt = config.asciiArtStyle != AsciiArtStyle.HIDDEN && cols >= 26
+        var textX = originX + cellW * 1.5f
         if (showArt) {
+            val artSize = contentH * 0.96f
+            val artRows = config.asciiDetailLevel.rowsCompact
+            val artCols = (artRows * 1.65f).roundToInt().coerceAtLeast(6)
             val grid = AsciiArtConverter.fromBitmap(
                 bitmap = media.albumArt,
-                cols = 4,
-                rows = 2,
+                cols = artCols,
+                rows = artRows,
                 style = config.asciiArtStyle,
                 colorMode = config.asciiColorMode,
                 isDarkSurface = palette.isDark
             )
-            val lineH = (contentBottom - contentTop) / 2f
-            drawAsciiArt(canvas, grid, textX, contentTop + lineH * 0.78f, cellW, lineH, textSize * 0.9f, palette)
-            textX += cellW * 5.2f
+            drawHighResAsciiArtBox(
+                canvas = canvas,
+                grid = grid,
+                left = textX,
+                top = midY - artSize / 2f,
+                boxWidth = artSize,
+                boxHeight = artSize,
+                palette = palette
+            )
+            textX += artSize + cellW * 1.1f
         }
 
         val maxLeftChars = ((leftEndPx - textX) / cellW).toInt().coerceAtLeast(6)
-        val titlePaint = createMonoPaint(textSize * 0.98f, palette.textPrimary, palette.shadowColor, bold = true)
-        val subPaint = createMonoPaint(textSize * 0.85f, palette.textSecondary, palette.shadowColor)
+        val titlePaint = createMonoPaint(textSize * 0.96f, palette.textPrimary, palette.shadowColor, bold = true)
+        val subPaint = createMonoPaint(textSize * 0.82f, palette.textSecondary, palette.shadowColor)
 
-        canvas.drawText(truncate(media.title, maxLeftChars), textX, midY - textSize * 0.12f, titlePaint)
+        canvas.drawText(truncate(media.title, maxLeftChars), textX, midY - textSize * 0.08f, titlePaint)
         val subLine = if (config.showProgressBar && media.durationMs > 0L) {
             val barLen = (maxLeftChars - 2).coerceIn(4, 10)
             buildAsciiProgressBar(media.progressFraction, barLen)
@@ -252,19 +272,73 @@ object AsciiWidgetRenderer {
         }
         canvas.drawText(truncate(subLine, maxLeftChars), textX, midY + textSize * 0.92f, subPaint)
 
-        // Right 44% controls matching weights (1.0, 1.0, 1.0, 0.8) = 3.8 total
+        // Right 44% controls matching weights (1.0, 1.0, 1.0, 0.8) = 3.8
         val rightStart = w * 0.56f
-        val rightW = w * 0.44f - cellW * 1.2f
+        val rightW = w * 0.44f - cellW * 1.0f
         val unit = rightW / 3.8f
-        val ctrlY = midY + textSize * 0.35f
+        val ctrlY = midY + textSize * 0.34f
         val ctrlPaint = createMonoPaint(textSize * 0.98f, palette.textPrimary, palette.shadowColor, bold = true)
         val accentCtrlPaint = createMonoPaint(textSize * 1.0f, palette.accent, palette.shadowColor, bold = true)
 
         drawCentered(canvas, "«", rightStart + unit * 0.5f, ctrlY, ctrlPaint)
-        drawControlPill(canvas, rightStart + unit * 1.5f, ctrlY - textSize * 0.30f, unit * 0.92f, textSize * 1.3f, density, palette)
+        drawControlPill(canvas, rightStart + unit * 1.5f, midY, unit * 0.82f, textSize * 1.45f, density, palette)
         drawCentered(canvas, if (media.isPlaying) "||" else "▶", rightStart + unit * 1.5f, ctrlY, accentCtrlPaint)
         drawCentered(canvas, "»", rightStart + unit * 2.5f, ctrlY, ctrlPaint)
         drawCentered(canvas, "::", rightStart + unit * 3.4f, ctrlY, subPaint)
+    }
+
+    private fun drawHighResAsciiArtBox(
+        canvas: Canvas,
+        grid: AsciiGrid,
+        left: Float,
+        top: Float,
+        boxWidth: Float,
+        boxHeight: Float,
+        palette: DeckPalette
+    ) {
+        if (grid.height == 0 || grid.width == 0) return
+
+        val rowStep = boxHeight / grid.height.toFloat()
+        val colStep = boxWidth / grid.width.toFloat()
+
+        // Scale font size tightly so high-res ASCII glyphs pack neatly with visible character texture
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = rowStep * 1.08f
+        }
+        val measuredM = basePaint.measureText("M").coerceAtLeast(1f)
+        if (measuredM > colStep * 1.05f) {
+            basePaint.textSize = basePaint.textSize * (colStep * 1.02f / measuredM)
+        }
+
+        // Subtle dark/light backdrop behind art so high-res ASCII contrast pops even on transparent mode
+        val backingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (palette.isDark) Color.argb(72, 0, 0, 0) else Color.argb(38, 255, 255, 255)
+            style = Paint.Style.FILL
+        }
+        canvas.drawRoundRect(
+            RectF(left - 2f, top - 2f, left + boxWidth + 2f, top + boxHeight + 2f),
+            6f,
+            6f,
+            backingPaint
+        )
+
+        val fm = basePaint.fontMetrics
+        val baselineOffset = (rowStep - (fm.descent - fm.ascent)) / 2f - fm.ascent
+
+        grid.rows.forEachIndexed { r, row ->
+            val y = top + r * rowStep + baselineOffset
+            row.forEachIndexed { c, cell ->
+                if (cell.char != ' ' && cell.char != '\u2800') {
+                    basePaint.color = cell.argb ?: ColorUtils.blendARGB(
+                        palette.textSecondary,
+                        palette.accent,
+                        cell.intensity
+                    )
+                    canvas.drawText(cell.char.toString(), left + c * colStep, y, basePaint)
+                }
+            }
+        }
     }
 
     private fun drawMusicAppsFull(
@@ -310,7 +384,6 @@ object AsciiWidgetRenderer {
             return
         }
 
-        // Matches widget_apps_full.xml header (0.24) + row0 (0.38) + row1 (0.38)
         val twoRows = visibleApps.size > 2
         val colsPerRow = if (visibleApps.size > 4) 3 else 2
         val appPaint = createMonoPaint(textSize * 0.96f, palette.textPrimary, palette.shadowColor, bold = true)
@@ -335,8 +408,9 @@ object AsciiWidgetRenderer {
             rowApps.forEachIndexed { idx, app ->
                 val cx = startX + slotW * (idx + 0.5f)
                 val label = truncate(app.label.uppercase(), maxChars)
-                drawControlPill(canvas, cx, centerY - textSize * 0.30f, slotW * 0.88f, textSize * 1.55f, density, palette)
                 val fullStr = "[$label]"
+                val pillW = (monoPaint.measureText(fullStr) + cellW * 1.4f).coerceAtMost(slotW * 0.88f)
+                drawControlPill(canvas, cx, centerY - textSize * 0.30f, pillW, textSize * 1.55f, density, palette)
                 val leftEdge = cx - monoPaint.measureText(fullStr) / 2f
                 canvas.drawText("[", leftEdge, centerY, bracketPaint)
                 canvas.drawText(label, leftEdge + cellW, centerY, appPaint)
@@ -399,8 +473,9 @@ object AsciiWidgetRenderer {
         visibleApps.forEachIndexed { idx, app ->
             val cx = startX + slotW * (idx + 0.5f)
             val label = truncate(app.label.uppercase(), maxChars)
-            drawControlPill(canvas, cx, centerY - textSize * 0.28f, slotW * 0.90f, textSize * 1.4f, density, palette)
             val fullStr = "[$label]"
+            val pillW = (monoPaint.measureText(fullStr) + cellW).coerceAtMost(slotW * 0.90f)
+            drawControlPill(canvas, cx, centerY - textSize * 0.28f, pillW, textSize * 1.4f, density, palette)
             val leftEdge = cx - monoPaint.measureText(fullStr) / 2f
             canvas.drawText("[", leftEdge, centerY, bracketPaint)
             canvas.drawText(label, leftEdge + cellW, centerY, appPaint)
@@ -450,7 +525,6 @@ object AsciiWidgetRenderer {
         density: Float,
         palette: DeckPalette
     ) {
-        // Fully transparent stealth mode with an ultra-subtle indicator glyph so user knows where to tap
         val paint = createMonoPaint(11f * density, ColorUtils.setAlphaComponent(palette.accent, 64), Color.TRANSPARENT)
         drawCentered(canvas, "[ · ]", w * 0.5f, h * 0.5f + 4f * density, paint)
     }
@@ -581,30 +655,6 @@ object AsciiWidgetRenderer {
         }
     }
 
-    private fun drawAsciiArt(
-        canvas: Canvas,
-        grid: AsciiGrid,
-        startX: Float,
-        startY: Float,
-        cellW: Float,
-        lineH: Float,
-        textSize: Float,
-        palette: DeckPalette
-    ) {
-        val paint = createMonoPaint(textSize, palette.accent, palette.shadowColor)
-        grid.rows.forEachIndexed { r, row ->
-            val y = startY + r * lineH
-            row.forEachIndexed { c, cell ->
-                paint.color = cell.argb ?: ColorUtils.blendARGB(
-                    palette.textSecondary,
-                    palette.accent,
-                    cell.intensity
-                )
-                canvas.drawText(cell.char.toString(), startX + c * cellW, y, paint)
-            }
-        }
-    }
-
     private fun drawControlPill(
         canvas: Canvas,
         cx: Float,
@@ -619,7 +669,7 @@ object AsciiWidgetRenderer {
             style = Paint.Style.FILL
         }
         val rect = RectF(cx - width / 2f, cy - height / 2f, cx + width / 2f, cy + height / 2f)
-        canvas.drawRoundRect(rect, 6f * density, 6f * density, paint)
+        canvas.drawRoundRect(rect, 7f * density, 7f * density, paint)
     }
 
     private fun drawCentered(canvas: Canvas, text: String, cx: Float, y: Float, paint: Paint) {

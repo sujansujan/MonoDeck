@@ -34,6 +34,8 @@ class MediaMonitorService : NotificationListenerService() {
     private var currentControllers: List<MediaController> = emptyList()
     private var activeController: MediaController? = null
     private var lastPlayingPackage: String? = null
+    private var optimisticTargetPlaying: Boolean? = null
+    private var optimisticUntilMs: Long = 0L
 
     private val pauseTimeoutRunnable = Runnable {
         MonoDeckWidgetProvider.updateAllWidgets(this)
@@ -189,7 +191,20 @@ class MediaMonitorService : NotificationListenerService() {
     private fun publishControllerSnapshot(controller: MediaController) {
         val metadata = controller.metadata
         val state = controller.playbackState
-        val playing = MediaSessionRanker.isPlayingState(state?.state ?: PlaybackState.STATE_NONE)
+        val rawPlaying = MediaSessionRanker.isPlayingState(state?.state ?: PlaybackState.STATE_NONE)
+        val now = System.currentTimeMillis()
+        val playing = if (optimisticTargetPlaying != null && now < optimisticUntilMs) {
+            if (rawPlaying == optimisticTargetPlaying) {
+                optimisticTargetPlaying = null
+                rawPlaying
+            } else {
+                // Keep optimistic UI state steady while player fades out/in
+                optimisticTargetPlaying!!
+            }
+        } else {
+            optimisticTargetPlaying = null
+            rawPlaying
+        }
         val pkg = controller.packageName
         val appLabel = appRepo.resolveAppLabel(pkg)
 
@@ -210,10 +225,9 @@ class MediaMonitorService : NotificationListenerService() {
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
-        val scaledArt = rawArt?.let { downscaleArt(it, 128) }
+        val scaledArt = rawArt?.let { downscaleArt(it, 256) }
 
         val prev = DeckRuntimeStore.currentMedia
-        val now = System.currentTimeMillis()
         val lastPausedAt = when {
             playing -> 0L
             prev != null && prev.packageName == pkg && !prev.isPlaying && prev.lastPausedAtMs > 0L -> prev.lastPausedAtMs
@@ -281,7 +295,28 @@ class MediaMonitorService : NotificationListenerService() {
         val controller = activeController
         if (controller != null) {
             val state = controller.playbackState?.state ?: PlaybackState.STATE_NONE
-            if (MediaSessionRanker.isPlayingState(state)) {
+            val currentSnapshot = DeckRuntimeStore.currentMedia
+            val currentlyPlaying = if (optimisticTargetPlaying != null && System.currentTimeMillis() < optimisticUntilMs) {
+                optimisticTargetPlaying!!
+            } else {
+                currentSnapshot?.isPlaying ?: MediaSessionRanker.isPlayingState(state)
+            }
+            val targetPlaying = !currentlyPlaying
+            val now = System.currentTimeMillis()
+            optimisticTargetPlaying = targetPlaying
+            optimisticUntilMs = now + 450L
+
+            // Optimistically flip the widget state immediately for zero-delay visual feedback
+            if (currentSnapshot != null) {
+                DeckRuntimeStore.currentMedia = currentSnapshot.copy(
+                    isPlaying = targetPlaying,
+                    lastPausedAtMs = if (targetPlaying) 0L else now,
+                    updatedAtMs = now
+                )
+                MonoDeckWidgetProvider.updateAllWidgets(this)
+            }
+
+            if (currentlyPlaying) {
                 controller.transportControls.pause()
             } else {
                 controller.transportControls.play()

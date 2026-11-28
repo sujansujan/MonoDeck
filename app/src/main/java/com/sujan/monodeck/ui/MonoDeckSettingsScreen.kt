@@ -89,6 +89,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sujan.monodeck.data.AsciiArtStyle
 import com.sujan.monodeck.data.AsciiColorMode
+import com.sujan.monodeck.data.AsciiDetailLevel
 import com.sujan.monodeck.data.AudioDeviceState
 import com.sujan.monodeck.data.BackgroundStyle
 import com.sujan.monodeck.data.BorderStyle
@@ -579,6 +580,17 @@ fun MonoDeckSettingsScreen(
                     }
 
                     if (config.asciiArtStyle != AsciiArtStyle.HIDDEN) {
+                        OptionLabel("ASCII Art Resolution")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AsciiDetailLevel.entries.forEach { level ->
+                                FilterChip(
+                                    selected = config.asciiDetailLevel == level,
+                                    onClick = { updateConfig { it.copy(asciiDetailLevel = level) } },
+                                    label = { Text(level.label) }
+                                )
+                            }
+                        }
+
                         OptionLabel("ASCII Art Color")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             AsciiColorMode.entries.forEach { colorMode ->

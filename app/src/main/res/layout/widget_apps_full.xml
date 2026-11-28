@@ -28,29 +28,38 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="0.72"
-                android:background="@drawable/widget_touch_ripple"
                 android:contentDescription="Open MonoDeck settings" />
 
-            <TextView
-                android:id="@+id/btn_back_to_media"
+            <FrameLayout
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_weight="0.28"
-                android:background="@drawable/widget_touch_ripple"
-                android:contentDescription="Back to player or settings" />
+                android:layout_weight="0.28">
+
+                <TextView
+                    android:id="@+id/btn_back_to_media"
+                    android:layout_width="60dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center_vertical|end"
+                    android:layout_marginEnd="14dp"
+                    android:background="@drawable/widget_touch_ripple"
+                    android:contentDescription="Back to player or settings" />
+            </FrameLayout>
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/apps_row_0"
             android:layout_width="match_parent"
             android:layout_height="0dp"
+            android:layout_marginHorizontal="10dp"
             android:layout_weight="0.38"
+            android:gravity="center"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/btn_app_0"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginHorizontal="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_touch_ripple"
                 android:contentDescription="Launch music app 1" />
@@ -58,7 +67,8 @@
             <TextView
                 android:id="@+id/btn_app_1"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginHorizontal="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_touch_ripple"
                 android:contentDescription="Launch music app 2" />
@@ -66,7 +76,8 @@
             <TextView
                 android:id="@+id/btn_app_2"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginHorizontal="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_touch_ripple"
                 android:contentDescription="Launch music app 3" />
@@ -76,13 +87,16 @@
             android:id="@+id/apps_row_1"
             android:layout_width="match_parent"
             android:layout_height="0dp"
+            android:layout_marginHorizontal="10dp"
             android:layout_weight="0.38"
+            android:gravity="center"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/btn_app_3"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginHorizontal="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_touch_ripple"
                 android:contentDescription="Launch music app 4" />
@@ -90,7 +104,8 @@
             <TextView
                 android:id="@+id/btn_app_4"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginHorizontal="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_touch_ripple"
                 android:contentDescription="Launch music app 5" />
@@ -98,7 +113,8 @@
             <TextView
                 android:id="@+id/btn_app_5"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="30dp"
+                android:layout_marginHorizontal="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/widget_touch_ripple"
                 android:contentDescription="Launch music app 6" />

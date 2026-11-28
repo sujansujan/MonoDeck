@@ -21,7 +21,7 @@ data class AsciiGrid(
 object AsciiArtConverter {
 
     private val BLOCK_RAMP = charArrayOf(' ', '·', '░', '▒', '▓', '█')
-    private val CLASSIC_RAMP = charArrayOf(' ', '.', ':', '-', '=', '+', '*', '#', '%', '@')
+    private val CLASSIC_RAMP = charArrayOf(' ', '.', ',', ':', ';', '-', '=', '+', '*', '#', '%', '@')
 
     // Braille dot bit mapping for a 2x4 cell (col 0..1, row 0..3)
     private val BRAILLE_BITS = arrayOf(
@@ -30,6 +30,19 @@ object AsciiArtConverter {
         intArrayOf(0x04, 0x20),
         intArrayOf(0x40, 0x80)
     )
+
+    private data class CacheKey(
+        val bitmapId: Int,
+        val bitmapW: Int,
+        val bitmapH: Int,
+        val cols: Int,
+        val rows: Int,
+        val style: AsciiArtStyle,
+        val colorMode: AsciiColorMode,
+        val isDark: Boolean
+    )
+
+    private val gridCache = LinkedHashMap<CacheKey, AsciiGrid>(8, 0.75f, true)
 
     fun fromBitmap(
         bitmap: Bitmap?,
@@ -46,6 +59,20 @@ object AsciiArtConverter {
             return fallbackEmblem(cols, rows, style)
         }
 
+        val key = CacheKey(
+            bitmapId = System.identityHashCode(bitmap),
+            bitmapW = bitmap.width,
+            bitmapH = bitmap.height,
+            cols = cols,
+            rows = rows,
+            style = style,
+            colorMode = colorMode,
+            isDark = isDarkSurface
+        )
+        synchronized(gridCache) {
+            gridCache[key]?.let { return it }
+        }
+
         val targetW = if (style == AsciiArtStyle.BRAILLE) cols * 2 else cols
         val targetH = if (style == AsciiArtStyle.BRAILLE) rows * 4 else rows
 
@@ -56,7 +83,7 @@ object AsciiArtConverter {
         scaled.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
         if (scaled !== bitmap) scaled.recycle()
 
-        return fromPixels(
+        val result = fromPixels(
             pixels = pixels,
             pixelWidth = targetW,
             pixelHeight = targetH,
@@ -66,10 +93,20 @@ object AsciiArtConverter {
             colorMode = colorMode,
             isDarkSurface = isDarkSurface
         )
+
+        synchronized(gridCache) {
+            gridCache[key] = result
+            if (gridCache.size > 6) {
+                val oldest = gridCache.keys.firstOrNull()
+                if (oldest != null) gridCache.remove(oldest)
+            }
+        }
+        return result
     }
 
     /**
      * Pure JVM-testable converter from an ARGB pixel buffer to an [AsciiGrid].
+     * Uses auto-contrast luminance normalization so fine album art details stand out clearly.
      */
     fun fromPixels(
         pixels: IntArray,
@@ -109,6 +146,16 @@ object AsciiArtConverter {
         colorMode: AsciiColorMode,
         isDarkSurface: Boolean
     ): AsciiGrid {
+        // Auto-contrast stretch (5th..95th percentile approximation via min/max clamped span)
+        var minLum = 1f
+        var maxLum = 0f
+        for (p in pixels) {
+            val l = luminance(p)
+            if (l < minLum) minLum = l
+            if (l > maxLum) maxLum = l
+        }
+        val span = (maxLum - minLum).coerceAtLeast(0.28f)
+
         val outRows = ArrayList<List<AsciiCell>>(rows)
         for (r in 0 until rows) {
             val py = ((r + 0.5f) * pixelHeight / rows).toInt().coerceIn(0, pixelHeight - 1)
@@ -116,9 +163,8 @@ object AsciiArtConverter {
             for (c in 0 until cols) {
                 val px = ((c + 0.5f) * pixelWidth / cols).toInt().coerceIn(0, pixelWidth - 1)
                 val argb = pixels[py * pixelWidth + px]
-                val lum = luminance(argb)
-                // On dark surfaces, bright art pixels get dense glyphs; on light surfaces, dark pixels get dense glyphs
-                val density = if (isDarkSurface) lum else (1f - lum)
+                val normLum = ((luminance(argb) - minLum) / span).coerceIn(0f, 1f)
+                val density = if (isDarkSurface) normLum else (1f - normLum)
                 val idx = (density * (ramp.size - 1)).roundToInt().coerceIn(0, ramp.size - 1)
                 val boostedColor = if (colorMode == AsciiColorMode.FULL_COLOR) {
                     boostForSurface(argb, isDarkSurface)
@@ -129,7 +175,7 @@ object AsciiArtConverter {
                     AsciiCell(
                         char = ramp[idx],
                         argb = boostedColor,
-                        intensity = density.coerceIn(0.25f, 1f)
+                        intensity = density.coerceIn(0.22f, 1f)
                     )
                 )
             }
@@ -147,10 +193,23 @@ object AsciiArtConverter {
         colorMode: AsciiColorMode,
         isDarkSurface: Boolean
     ): AsciiGrid {
-        // Compute average luminance threshold so Braille dots preserve contrast well
+        var minLum = 1f
+        var maxLum = 0f
         var sumLum = 0f
-        for (p in pixels) sumLum += luminance(p)
-        val threshold = (sumLum / pixels.size.coerceAtLeast(1)).coerceIn(0.25f, 0.72f)
+        for (p in pixels) {
+            val l = luminance(p)
+            sumLum += l
+            if (l < minLum) minLum = l
+            if (l > maxLum) maxLum = l
+        }
+        val span = (maxLum - minLum).coerceAtLeast(0.28f)
+        val globalMean = (((sumLum / pixels.size.coerceAtLeast(1)) - minLum) / span).coerceIn(0.32f, 0.68f)
+
+        // Subtle ordered 2x2 Bayer dither matrix so gradients render with crisp, recognizable detail
+        val dither = arrayOf(
+            floatArrayOf(-0.08f, 0.06f),
+            floatArrayOf(0.08f, -0.06f)
+        )
 
         val outRows = ArrayList<List<AsciiCell>>(rows)
         for (r in 0 until rows) {
@@ -168,23 +227,19 @@ object AsciiArtConverter {
                     for (dx in 0 until 2) {
                         val px = (((c * 2 + dx) + 0.5f) * pixelWidth / (cols * 2)).toInt().coerceIn(0, pixelWidth - 1)
                         val argb = pixels[py * pixelWidth + px]
-                        val lum = luminance(argb)
-                        lumAcc += lum
+                        val normLum = ((luminance(argb) - minLum) / span).coerceIn(0f, 1f)
+                        lumAcc += normLum
                         rAcc += (argb shr 16) and 0xFF
                         gAcc += (argb shr 8) and 0xFF
                         bAcc += argb and 0xFF
                         count++
 
-                        val dotOn = if (isDarkSurface) lum >= threshold else lum <= threshold
+                        val threshold = (globalMean + dither[dy and 1][dx and 1]).coerceIn(0.18f, 0.82f)
+                        val dotOn = if (isDarkSurface) normLum >= threshold else normLum <= threshold
                         if (dotOn) {
                             mask = mask or BRAILLE_BITS[dy][dx]
                         }
                     }
-                }
-
-                // Avoid completely blank Braille cells by leaving a subtle single dot if avg intensity > 0.15
-                if (mask == 0) {
-                    mask = 0x04
                 }
 
                 val avgColor = if (colorMode == AsciiColorMode.FULL_COLOR && count > 0) {
@@ -202,7 +257,7 @@ object AsciiArtConverter {
                     AsciiCell(
                         char = (0x2800 + mask).toChar(),
                         argb = avgColor,
-                        intensity = avgDensity.coerceIn(0.35f, 1f)
+                        intensity = avgDensity.coerceIn(0.32f, 1f)
                     )
                 )
             }
@@ -213,25 +268,34 @@ object AsciiArtConverter {
 
     fun fallbackEmblem(cols: Int, rows: Int, style: AsciiArtStyle): AsciiGrid {
         val pattern = when {
-            rows <= 2 -> listOf(
-                "░▓▒░",
-                "▓♪░▓"
-            )
-            style == AsciiArtStyle.CLASSIC_ASCII -> listOf(
-                "+----+",
-                "| ## |",
-                "| ♪♪ |",
-                "+----+"
-            )
-            style == AsciiArtStyle.BRAILLE -> listOf(
-                "⣿⣶⣤⣶⣿",
-                "⣿⡏♪⢹⣿",
-                "⣿⣷⣤⣾⣿"
-            )
-            else -> listOf(
+            rows <= 3 -> listOf(
                 "░▒▓▒░",
                 "▒▓♪▓▒",
                 "░▒▓▒░"
+            )
+            style == AsciiArtStyle.CLASSIC_ASCII -> listOf(
+                "+--------+",
+                "| .::::. |",
+                "| ::##:: |",
+                "| ::♪#:: |",
+                "| '::::' |",
+                "+--------+"
+            )
+            style == AsciiArtStyle.BRAILLE -> listOf(
+                "⣀⣤⣶⣿⣿⣶⣤⣀",
+                "⣴⣿⣿⣿⣿⣿⣿⣦",
+                "⣿⣿⡿⠛⠛⢿⣿⣿",
+                "⣿⣿⡇ ♪  ⢸⣿⣿",
+                "⣿⣿⣷⣤⣤⣾⣿⣿",
+                "⠙⠻⢿⣿⣿⡿⠟⠋"
+            )
+            else -> listOf(
+                "░░▒▒▓▓▓▓▒▒░░",
+                "░▒▒▓▓██▓▓▒▒░",
+                "▒▒▓██░░██▓▒▒",
+                "▒▒▓██♪░██▓▒▒",
+                "░▒▒▓▓██▓▓▒▒░",
+                "░░▒▒▓▓▓▓▒▒░░"
             )
         }
 
@@ -262,7 +326,6 @@ object AsciiArtConverter {
         val lum = luminance(argb)
 
         if (isDarkSurface && lum < 0.28f) {
-            // Lift dark album colors gently so full-color ASCII stays visible on dark Material surfaces
             val lift = ((0.30f - lum) * 210f).toInt()
             r = (r + lift).coerceAtMost(255)
             g = (g + lift).coerceAtMost(255)
