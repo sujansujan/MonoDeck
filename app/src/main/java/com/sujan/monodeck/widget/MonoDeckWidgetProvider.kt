@@ -13,6 +13,7 @@ import com.sujan.monodeck.R
 import com.sujan.monodeck.data.DeckPreferences
 import com.sujan.monodeck.data.DeckRuntimeStore
 import com.sujan.monodeck.data.DeckStateResolver
+import com.sujan.monodeck.data.MediaSnapshot
 import com.sujan.monodeck.data.MusicAppInfo
 import com.sujan.monodeck.data.MusicAppRepository
 import com.sujan.monodeck.data.ResolvedDeckMode
@@ -45,36 +46,10 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_PLAY_PAUSE -> {
-                val service = MediaMonitorService.instance
-                if (service != null) {
-                    service.handlePlayPause()
-                } else {
-                    openSettings(context)
-                }
+                MediaMonitorService.instance?.handlePlayPause()
             }
             ACTION_NEXT -> MediaMonitorService.instance?.handleNext()
             ACTION_PREV -> MediaMonitorService.instance?.handlePrevious()
-            ACTION_OPEN_MEDIA_APP -> {
-                val service = MediaMonitorService.instance
-                if (service != null) {
-                    service.handleOpenActiveApp()
-                } else {
-                    val pkg = DeckRuntimeStore.currentMedia?.packageName
-                    if (!pkg.isNullOrBlank()) {
-                        MediaMonitorService.launchPackage(context, pkg)
-                    } else {
-                        openSettings(context)
-                    }
-                }
-            }
-            ACTION_LAUNCH_APP -> {
-                val pkg = intent.getStringExtra(EXTRA_PACKAGE_NAME)
-                if (!pkg.isNullOrBlank()) {
-                    DeckRuntimeStore.manualAppsOverride = false
-                    MediaMonitorService.launchPackage(context, pkg)
-                    updateAllWidgets(context)
-                }
-            }
             ACTION_TOGGLE_APPS -> {
                 DeckRuntimeStore.manualAppsOverride = true
                 updateAllWidgets(context)
@@ -84,17 +59,11 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 if (hasMedia && DeckRuntimeStore.manualAppsOverride) {
                     DeckRuntimeStore.manualAppsOverride = false
                     updateAllWidgets(context)
-                } else {
-                    openSettings(context)
                 }
             }
             ACTION_IDLE_TAP -> {
-                if (!MediaMonitorService.isNotificationAccessEnabled(context)) {
-                    openSettings(context)
-                } else {
-                    DeckRuntimeStore.manualAppsOverride = true
-                    updateAllWidgets(context)
-                }
+                DeckRuntimeStore.manualAppsOverride = true
+                updateAllWidgets(context)
             }
             ACTION_REFRESH,
             Intent.ACTION_BOOT_COMPLETED,
@@ -104,24 +73,14 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    private fun openSettings(context: Context) {
-        val i = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(i) }
-    }
-
     companion object {
         const val ACTION_PLAY_PAUSE = "com.sujan.monodeck.ACTION_PLAY_PAUSE"
         const val ACTION_NEXT = "com.sujan.monodeck.ACTION_NEXT"
         const val ACTION_PREV = "com.sujan.monodeck.ACTION_PREV"
-        const val ACTION_OPEN_MEDIA_APP = "com.sujan.monodeck.ACTION_OPEN_MEDIA_APP"
-        const val ACTION_LAUNCH_APP = "com.sujan.monodeck.ACTION_LAUNCH_APP"
         const val ACTION_TOGGLE_APPS = "com.sujan.monodeck.ACTION_TOGGLE_APPS"
         const val ACTION_BACK_TO_MEDIA = "com.sujan.monodeck.ACTION_BACK_TO_MEDIA"
         const val ACTION_IDLE_TAP = "com.sujan.monodeck.ACTION_IDLE_TAP"
         const val ACTION_REFRESH = "com.sujan.monodeck.ACTION_REFRESH"
-        const val EXTRA_PACKAGE_NAME = "extra_package_name"
 
         fun updateAllWidgets(context: Context) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
@@ -142,7 +101,6 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             val appRepo = MusicAppRepository(context)
             val hasAccess = MediaMonitorService.isNotificationAccessEnabled(context)
 
-            // Refresh live audio output state even if service hasn't fired yet
             val audioState = runCatching { AudioOutputMonitor(context) {}.currentState() }
                 .getOrDefault(DeckRuntimeStore.audioDevice)
             DeckRuntimeStore.audioDevice = audioState
@@ -179,7 +137,7 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     hasNotificationAccess = hasAccess
                 )
 
-                val views = buildRemoteViews(context, mode, compact, apps, widgetId)
+                val views = buildRemoteViews(context, mode, compact, media, apps, hasAccess, widgetId)
                 views.setImageViewBitmap(R.id.widget_canvas, bitmap)
                 appWidgetManager.updateAppWidget(widgetId, views)
             }
@@ -189,41 +147,54 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             context: Context,
             mode: ResolvedDeckMode,
             compact: Boolean,
+            media: MediaSnapshot?,
             apps: List<MusicAppInfo>,
+            hasAccess: Boolean,
             widgetId: Int
         ): RemoteViews {
             return when (mode) {
                 ResolvedDeckMode.NOW_PLAYING -> {
+                    val openAppIntent = launchAppActivityIntent(
+                        context = context,
+                        packageName = media?.packageName,
+                        requestCode = widgetId * 30 + 1
+                    )
                     if (compact) {
                         RemoteViews(context.packageName, R.layout.widget_playing_compact).apply {
-                            setOnClickPendingIntent(R.id.btn_open_app, actionIntent(context, ACTION_OPEN_MEDIA_APP, widgetId * 20 + 1))
-                            setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 20 + 2))
-                            setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 20 + 3))
-                            setOnClickPendingIntent(R.id.btn_next, actionIntent(context, ACTION_NEXT, widgetId * 20 + 4))
-                            setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 20 + 5))
+                            setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
+                            setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 30 + 2))
+                            setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 30 + 3))
+                            setOnClickPendingIntent(R.id.btn_next, actionIntent(context, ACTION_NEXT, widgetId * 30 + 4))
+                            setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 5))
                         }
                     } else {
                         RemoteViews(context.packageName, R.layout.widget_playing_full).apply {
-                            setOnClickPendingIntent(R.id.btn_open_app_header, actionIntent(context, ACTION_OPEN_MEDIA_APP, widgetId * 20 + 1))
-                            setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 20 + 2))
-                            setOnClickPendingIntent(R.id.btn_open_app, actionIntent(context, ACTION_OPEN_MEDIA_APP, widgetId * 20 + 3))
-                            setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 20 + 4))
-                            setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 20 + 5))
-                            setOnClickPendingIntent(R.id.btn_next, actionIntent(context, ACTION_NEXT, widgetId * 20 + 6))
+                            setOnClickPendingIntent(R.id.btn_open_app_header, openAppIntent)
+                            setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2))
+                            setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
+                            setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 30 + 4))
+                            setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 30 + 5))
+                            setOnClickPendingIntent(R.id.btn_next, actionIntent(context, ACTION_NEXT, widgetId * 30 + 6))
                         }
                     }
                 }
                 ResolvedDeckMode.MUSIC_APPS -> {
+                    val hasMedia = media != null && DeckRuntimeStore.manualAppsOverride
                     if (compact) {
-                        buildAppsCompactViews(context, apps, widgetId)
+                        buildAppsCompactViews(context, apps, hasMedia, widgetId)
                     } else {
-                        buildAppsFullViews(context, apps, widgetId)
+                        buildAppsFullViews(context, apps, hasMedia, widgetId)
                     }
                 }
                 ResolvedDeckMode.IDLE_MINIMAL,
                 ResolvedDeckMode.IDLE_STEALTH -> {
                     RemoteViews(context.packageName, R.layout.widget_idle).apply {
-                        setOnClickPendingIntent(R.id.btn_idle_tap, actionIntent(context, ACTION_IDLE_TAP, widgetId * 20 + 1))
+                        val tapIntent = if (!hasAccess) {
+                            settingsPendingIntent(context, widgetId * 30 + 1)
+                        } else {
+                            actionIntent(context, ACTION_IDLE_TAP, widgetId * 30 + 1)
+                        }
+                        setOnClickPendingIntent(R.id.btn_idle_tap, tapIntent)
                     }
                 }
             }
@@ -232,11 +203,19 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         private fun buildAppsFullViews(
             context: Context,
             apps: List<MusicAppInfo>,
+            canReturnToMedia: Boolean,
             widgetId: Int
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_apps_full)
             views.setOnClickPendingIntent(R.id.btn_open_settings, settingsPendingIntent(context, widgetId * 30 + 1))
-            views.setOnClickPendingIntent(R.id.btn_back_to_media, actionIntent(context, ACTION_BACK_TO_MEDIA, widgetId * 30 + 2))
+            views.setOnClickPendingIntent(
+                R.id.btn_back_to_media,
+                if (canReturnToMedia) {
+                    actionIntent(context, ACTION_BACK_TO_MEDIA, widgetId * 30 + 2)
+                } else {
+                    settingsPendingIntent(context, widgetId * 30 + 2)
+                }
+            )
 
             val row0Ids = intArrayOf(R.id.btn_app_0, R.id.btn_app_1, R.id.btn_app_2)
             val row1Ids = intArrayOf(R.id.btn_app_3, R.id.btn_app_4, R.id.btn_app_5)
@@ -259,11 +238,19 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         private fun buildAppsCompactViews(
             context: Context,
             apps: List<MusicAppInfo>,
+            canReturnToMedia: Boolean,
             widgetId: Int
         ): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_apps_compact)
             views.setOnClickPendingIntent(R.id.btn_open_settings, settingsPendingIntent(context, widgetId * 30 + 1))
-            views.setOnClickPendingIntent(R.id.btn_back_to_media, actionIntent(context, ACTION_BACK_TO_MEDIA, widgetId * 30 + 2))
+            views.setOnClickPendingIntent(
+                R.id.btn_back_to_media,
+                if (canReturnToMedia) {
+                    actionIntent(context, ACTION_BACK_TO_MEDIA, widgetId * 30 + 2)
+                } else {
+                    settingsPendingIntent(context, widgetId * 30 + 2)
+                }
+            )
 
             val ids = intArrayOf(R.id.btn_app_0, R.id.btn_app_1, R.id.btn_app_2, R.id.btn_app_3)
             bindAppRow(context, views, ids, apps.take(4), widgetId * 30 + 10)
@@ -281,9 +268,10 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 val app = rowApps.getOrNull(idx)
                 if (app != null) {
                     views.setViewVisibility(viewId, View.VISIBLE)
+                    // Direct Activity PendingIntent bypasses Android 14+ / HyperOS background launch blocks
                     views.setOnClickPendingIntent(
                         viewId,
-                        launchAppPendingIntent(context, app.packageName, requestBase + idx)
+                        launchAppActivityIntent(context, app.packageName, requestBase + idx)
                     )
                 } else {
                     views.setViewVisibility(viewId, View.GONE)
@@ -303,15 +291,27 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        private fun launchAppPendingIntent(context: Context, packageName: String, requestCode: Int): PendingIntent {
-            val intent = Intent(context, MonoDeckWidgetProvider::class.java).apply {
-                action = ACTION_LAUNCH_APP
-                putExtra(EXTRA_PACKAGE_NAME, packageName)
+        private fun launchAppActivityIntent(
+            context: Context,
+            packageName: String?,
+            requestCode: Int
+        ): PendingIntent {
+            val launchIntent = if (!packageName.isNullOrBlank()) {
+                context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+            } else {
+                null
             }
-            return PendingIntent.getBroadcast(
+
+            val targetIntent = launchIntent ?: Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            return PendingIntent.getActivity(
                 context,
                 requestCode,
-                intent,
+                targetIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }

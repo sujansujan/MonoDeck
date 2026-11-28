@@ -133,7 +133,10 @@ class MusicAppRepository(private val context: Context) {
             "deezer.android.app",
             "com.qobuz.music",
             "com.audible.application",
+            "ak.alizandro.smartaudiobookplayer",
+            "com.extroverteddeveloper.podcastify",
             "com.google.android.youtube",
+            "app.morphe.android.youtube",
             "org.schabi.newpipe",
             "app.revanced.android.apps.youtube.music"
         )

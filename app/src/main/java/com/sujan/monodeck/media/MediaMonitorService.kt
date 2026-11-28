@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -14,7 +15,6 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.KeyEvent
-import android.media.AudioManager
 import com.sujan.monodeck.data.DeckPreferences
 import com.sujan.monodeck.data.DeckRuntimeStore
 import com.sujan.monodeck.data.MediaSnapshot
@@ -31,7 +31,9 @@ class MediaMonitorService : NotificationListenerService() {
     private lateinit var prefs: DeckPreferences
 
     private val registeredCallbacks = LinkedHashMap<MediaController, MediaController.Callback>()
+    private var currentControllers: List<MediaController> = emptyList()
     private var activeController: MediaController? = null
+    private var lastPlayingPackage: String? = null
 
     private val pauseTimeoutRunnable = Runnable {
         MonoDeckWidgetProvider.updateAllWidgets(this)
@@ -41,7 +43,7 @@ class MediaMonitorService : NotificationListenerService() {
         override fun run() {
             val controller = activeController
             val state = controller?.playbackState
-            if (controller != null && isPlayingState(state?.state)) {
+            if (controller != null && MediaSessionRanker.isPlayingState(state?.state ?: PlaybackState.STATE_NONE)) {
                 publishControllerSnapshot(controller)
                 mainHandler.postDelayed(this, PROGRESS_TICK_MS)
             }
@@ -60,7 +62,6 @@ class MediaMonitorService : NotificationListenerService() {
         audioOutputMonitor = AudioOutputMonitor(this) { audioState ->
             val prev = DeckRuntimeStore.audioDevice
             DeckRuntimeStore.audioDevice = audioState
-            // When headphones newly connect, clear manual override so contextual flow kicks in
             if (!prev.isExternalAudioConnected && audioState.isExternalAudioConnected) {
                 DeckRuntimeStore.manualAppsOverride = false
             }
@@ -108,6 +109,7 @@ class MediaMonitorService : NotificationListenerService() {
     private fun stopSessionListening() {
         clearControllerCallbacks()
         runCatching { sessionManager?.removeOnActiveSessionsChangedListener(sessionsListener) }
+        currentControllers = emptyList()
         activeController = null
     }
 
@@ -120,18 +122,22 @@ class MediaMonitorService : NotificationListenerService() {
 
     private fun syncControllers(controllers: List<MediaController>) {
         clearControllerCallbacks()
+        currentControllers = controllers
 
         for (controller in controllers) {
             val cb = object : MediaController.Callback() {
                 override fun onPlaybackStateChanged(state: PlaybackState?) {
-                    selectBestController(controllers)
+                    if (MediaSessionRanker.isPlayingState(state?.state ?: PlaybackState.STATE_NONE)) {
+                        lastPlayingPackage = controller.packageName
+                    }
+                    selectBestController(currentControllers)
                 }
 
                 override fun onMetadataChanged(metadata: MediaMetadata?) {
                     if (controller == activeController) {
                         publishControllerSnapshot(controller)
                     } else {
-                        selectBestController(controllers)
+                        selectBestController(currentControllers)
                     }
                 }
 
@@ -147,9 +153,20 @@ class MediaMonitorService : NotificationListenerService() {
     }
 
     private fun selectBestController(controllers: List<MediaController>) {
-        val best = controllers.firstOrNull { isPlayingState(it.playbackState?.state) }
-            ?: controllers.firstOrNull { hasTrackMetadata(it) && it.playbackState?.state != PlaybackState.STATE_NONE }
-            ?: controllers.firstOrNull { hasTrackMetadata(it) }
+        val candidates = controllers.mapIndexed { idx, controller ->
+            val pb = controller.playbackState
+            SessionCandidate(
+                index = idx,
+                packageName = controller.packageName,
+                state = pb?.state ?: PlaybackState.STATE_NONE,
+                actions = pb?.actions ?: 0L,
+                hasMetadata = hasTrackMetadata(controller),
+                lastPositionUpdateTime = pb?.lastPositionUpdateTime ?: 0L
+            )
+        }
+
+        val bestIdx = MediaSessionRanker.pickBestIndex(candidates, lastPlayingPackage)
+        val best = bestIdx?.let { controllers.getOrNull(it) }
 
         activeController = best
         if (best == null) {
@@ -160,8 +177,9 @@ class MediaMonitorService : NotificationListenerService() {
             return
         }
 
-        if (isPlayingState(best.playbackState?.state)) {
-            // Auto-return from manual apps view when playback starts
+        val bestPlaying = MediaSessionRanker.isPlayingState(best.playbackState?.state ?: PlaybackState.STATE_NONE)
+        if (bestPlaying) {
+            lastPlayingPackage = best.packageName
             DeckRuntimeStore.manualAppsOverride = false
         }
 
@@ -171,7 +189,7 @@ class MediaMonitorService : NotificationListenerService() {
     private fun publishControllerSnapshot(controller: MediaController) {
         val metadata = controller.metadata
         val state = controller.playbackState
-        val playing = isPlayingState(state?.state)
+        val playing = MediaSessionRanker.isPlayingState(state?.state ?: PlaybackState.STATE_NONE)
         val pkg = controller.packageName
         val appLabel = appRepo.resolveAppLabel(pkg)
 
@@ -192,7 +210,6 @@ class MediaMonitorService : NotificationListenerService() {
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
 
-        // Downscale album art cleanly so we never hold giant bitmaps in memory
         val scaledArt = rawArt?.let { downscaleArt(it, 128) }
 
         val prev = DeckRuntimeStore.currentMedia
@@ -216,7 +233,6 @@ class MediaMonitorService : NotificationListenerService() {
             updatedAtMs = now
         )
 
-        // Schedule gentle progress bar updates while playing, or pause timeout when paused
         mainHandler.removeCallbacks(progressTickRunnable)
         mainHandler.removeCallbacks(pauseTimeoutRunnable)
         val config = prefs.load()
@@ -232,7 +248,7 @@ class MediaMonitorService : NotificationListenerService() {
 
     private fun computeEstimatedPosition(state: PlaybackState?, durationMs: Long): Long {
         if (state == null || state.position < 0L) return 0L
-        if (!isPlayingState(state.state)) return state.position.coerceAtLeast(0L)
+        if (!MediaSessionRanker.isPlayingState(state.state)) return state.position.coerceAtLeast(0L)
         val elapsed = SystemClock.elapsedRealtime() - state.lastPositionUpdateTime
         val speed = if (state.playbackSpeed > 0f) state.playbackSpeed else 1f
         val est = state.position + (elapsed * speed).toLong()
@@ -255,10 +271,6 @@ class MediaMonitorService : NotificationListenerService() {
             !md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE).isNullOrBlank()
     }
 
-    private fun isPlayingState(state: Int?): Boolean {
-        return state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
-    }
-
     fun refreshSessionsNow() {
         val manager = sessionManager ?: return
         val component = ComponentName(this, MediaMonitorService::class.java)
@@ -268,36 +280,68 @@ class MediaMonitorService : NotificationListenerService() {
     fun handlePlayPause() {
         val controller = activeController
         if (controller != null) {
-            if (isPlayingState(controller.playbackState?.state)) {
+            val state = controller.playbackState?.state ?: PlaybackState.STATE_NONE
+            if (MediaSessionRanker.isPlayingState(state)) {
                 controller.transportControls.pause()
             } else {
                 controller.transportControls.play()
             }
             return
         }
-        // Fallback: dispatch system media key
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
         audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
     }
 
     fun handleNext() {
-        activeController?.transportControls?.skipToNext()
+        val controller = activeController ?: return
+        val pb = controller.playbackState
+        val actions = pb?.actions ?: 0L
+        when {
+            (actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L -> {
+                controller.transportControls.skipToNext()
+            }
+            (actions and PlaybackState.ACTION_FAST_FORWARD) != 0L -> {
+                controller.transportControls.fastForward()
+            }
+            else -> {
+                // Audiobook & podcast players (like Smart Audiobook Player) expose Fast Forward as a custom action
+                val custom = pb?.customActions?.firstOrNull { action ->
+                    val name = action.name?.toString()?.lowercase().orEmpty()
+                    name.contains("forward") || name.contains("next") || name.contains("skip")
+                }
+                if (custom != null) {
+                    controller.transportControls.sendCustomAction(custom, custom.extras)
+                } else {
+                    controller.transportControls.skipToNext()
+                }
+            }
+        }
     }
 
     fun handlePrevious() {
-        activeController?.transportControls?.skipToPrevious()
-    }
-
-    fun handleOpenActiveApp() {
-        val controller = activeController
-        val pendingIntent = controller?.sessionActivity
-        if (pendingIntent != null) {
-            val sent = runCatching { pendingIntent.send() }.isSuccess
-            if (sent) return
+        val controller = activeController ?: return
+        val pb = controller.playbackState
+        val actions = pb?.actions ?: 0L
+        when {
+            (actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L -> {
+                controller.transportControls.skipToPrevious()
+            }
+            (actions and PlaybackState.ACTION_REWIND) != 0L -> {
+                controller.transportControls.rewind()
+            }
+            else -> {
+                val custom = pb?.customActions?.firstOrNull { action ->
+                    val name = action.name?.toString()?.lowercase().orEmpty()
+                    name.contains("rewind") || name.contains("prev") || name.contains("back")
+                }
+                if (custom != null) {
+                    controller.transportControls.sendCustomAction(custom, custom.extras)
+                } else {
+                    controller.transportControls.skipToPrevious()
+                }
+            }
         }
-        val pkg = controller?.packageName ?: DeckRuntimeStore.currentMedia?.packageName ?: return
-        launchPackage(this, pkg)
     }
 
     companion object {
@@ -320,7 +364,7 @@ class MediaMonitorService : NotificationListenerService() {
 
         fun launchPackage(context: Context, packageName: String) {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             } ?: return
             runCatching { context.startActivity(intent) }
         }

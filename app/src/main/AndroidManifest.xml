@@ -57,8 +57,6 @@
                 <action android:name="com.sujan.monodeck.ACTION_PLAY_PAUSE" />
                 <action android:name="com.sujan.monodeck.ACTION_NEXT" />
                 <action android:name="com.sujan.monodeck.ACTION_PREV" />
-                <action android:name="com.sujan.monodeck.ACTION_OPEN_MEDIA_APP" />
-                <action android:name="com.sujan.monodeck.ACTION_LAUNCH_APP" />
                 <action android:name="com.sujan.monodeck.ACTION_TOGGLE_APPS" />
                 <action android:name="com.sujan.monodeck.ACTION_BACK_TO_MEDIA" />
                 <action android:name="com.sujan.monodeck.ACTION_IDLE_TAP" />
