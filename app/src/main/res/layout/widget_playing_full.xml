@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_canvas"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/widget_name"
+        android:scaleType="fitXY" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:weightSum="1.0">
+
+        <!-- Header row: open app (left) + toggle music apps (right) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="0.22"
+            android:orientation="horizontal"
+            android:weightSum="1.0">
+
+            <TextView
+                android:id="@+id/btn_open_app_header"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.72"
+                android:background="@drawable/widget_touch_ripple"
+                android:contentDescription="Open playing app" />
+
+            <TextView
+                android:id="@+id/btn_toggle_apps"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0.28"
+                android:background="@drawable/widget_touch_ripple"
+                android:contentDescription="Show music apps" />
+        </LinearLayout>
+
+        <!-- Body: ASCII art + title/artist/progress -->
+        <TextView
+            android:id="@+id/btn_open_app"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="0.50"
+            android:background="@drawable/widget_touch_ripple"
+            android:contentDescription="Open active media app" />
+
+        <!-- Controls row: prev / play-pause / next -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="0.28"
+            android:orientation="horizontal"
+            android:weightSum="3.0">
+
+            <TextView
+                android:id="@+id/btn_prev"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1.0"
+                android:background="@drawable/widget_touch_ripple"
+                android:contentDescription="Previous track" />
+
+            <TextView
+                android:id="@+id/btn_play_pause"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1.0"
+                android:background="@drawable/widget_touch_ripple"
+                android:contentDescription="Play or pause" />
+
+            <TextView
+                android:id="@+id/btn_next"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1.0"
+                android:background="@drawable/widget_touch_ripple"
+                android:contentDescription="Next track" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

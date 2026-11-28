@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MonoDeck</string>
+    <string name="widget_name">MonoDeck ASCII Music</string>
+    <string name="widget_description">Context-aware ASCII music player and headphone app launcher styled with Material You colors.</string>
+    <string name="service_label">MonoDeck Media Monitor</string>
+</resources>
