@@ -109,5 +109,10 @@ class AsciiArtConverterTest {
         assertEquals("[██████████]", AsciiWidgetRenderer.buildAsciiProgressBar(1.2f, 10))
         assertEquals("02:14", AsciiWidgetRenderer.formatDuration(134_000L))
         assertEquals("42:50:52", AsciiWidgetRenderer.formatDuration(154_252_000L))
+        val cfg = com.sujan.monodeck.data.DeckConfig(smartAudiobookMode = true)
+        assertEquals("·1.6x", AsciiWidgetRenderer.formatSpeedBadge(1.6f, cfg))
+        assertEquals("·1.25x", AsciiWidgetRenderer.formatSpeedBadge(1.25f, cfg))
+        assertEquals("·2x", AsciiWidgetRenderer.formatSpeedBadge(2.0f, cfg))
+        assertEquals("", AsciiWidgetRenderer.formatSpeedBadge(1.0f, cfg))
     }
 }

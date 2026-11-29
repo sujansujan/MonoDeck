@@ -26,12 +26,12 @@ import kotlin.math.roundToInt
 object AsciiWidgetRenderer {
 
     private val EQ_FRAMES = arrayOf(
-        "▁▄█▆",
+        "▁▄█▅",
         "▃▇▄█",
-        "▆▂▇▅",
-        "▄█▃▇",
+        "▆▂▇▄",
+        "▄█▃▆",
         "▇▅▂▆",
-        "▂▆█▄"
+        "▂▆█▃"
     )
 
     fun dockSidePaddingDp(appCount: Int): Int {
@@ -141,7 +141,7 @@ object AsciiWidgetRenderer {
         }
         val switchSuffix = if (media.sessionCount > 1) " ⇄" else ""
         val nameBudget = (maxNameLen - lead.length - switchSuffix.length).coerceAtLeast(5)
-        val cleanName = media.appLabel.uppercase().take(nameBudget)
+        val cleanName = truncate(media.appLabel.uppercase(), nameBudget)
         return " $lead $cleanName$switchSuffix "
     }
 
@@ -182,13 +182,12 @@ object AsciiWidgetRenderer {
         return Triple(prev, play, next)
     }
 
-    private fun formatSpeedBadge(speed: Float, config: DeckConfig): String {
+    fun formatSpeedBadge(speed: Float, config: DeckConfig): String {
         if (!config.smartAudiobookMode || abs(speed - 1.0f) < 0.05f) return ""
         val formatted = if (abs(speed - speed.roundToInt()) < 0.05f) {
             "${speed.roundToInt()}x"
         } else {
-            "%.2fx".format(speed).trimEnd('0').trimEnd('.')
-                .let { if (it.endsWith("x")) it else "${it}x" }
+            "%.2f".format(speed).trimEnd('0').trimEnd('.') + "x"
         }
         return "·$formatted"
     }
@@ -340,36 +339,40 @@ object AsciiWidgetRenderer {
         textScale: Float
     ) {
         val b = config.borderStyle
-        val pad = 8f * density
+        val pad = 7f * density
         val innerW = w - pad * 2f
         val innerH = h - pad * 2f
 
-        val textSize = (innerH / 8.4f).coerceIn(10.5f * density, 14f * density)
+        val textSize = (innerH / 8.6f).coerceIn(10f * density, 13.5f * density)
         val framePaint = createMonoPaint(textSize, palette.textPrimary, palette.shadowColor, typeface = frameFont)
         val cellW = framePaint.measureText("M")
         val cols = (innerW / cellW).toInt().coerceAtLeast(24)
 
         val originX = (w - cols * cellW) / 2f
-        val topY = pad + textSize * 0.92f
-        val bottomY = h - pad - textSize * 0.22f
+        val topBaselineY = pad + textSize * 0.88f
+        val bottomBaselineY = h - pad * 0.45f
+        val topLineY = topBaselineY - textSize * 0.30f
+        val bottomLineY = bottomBaselineY - textSize * 0.30f
 
         val rightTag = buildAudioRightTag(audioDevice, config, showDock = false)
         val maxHeaderName = (cols - rightTag.length - 8).coerceIn(10, 22)
         val headerTag = buildHeaderLeftTag(media, config, maxHeaderName)
-        drawFrameHeader(canvas, originX, topY, cols, cellW, b, headerTag, rightTag, framePaint, palette)
+        drawFrameHeader(canvas, originX, topBaselineY, cols, cellW, b, headerTag, rightTag, framePaint, palette)
 
-        val dividerY = h * 0.74f
-        drawHorizontalDivider(canvas, originX, dividerY, cols, cellW, b, framePaint, palette)
-        drawFrameBottom(canvas, originX, bottomY, cols, cellW, b, framePaint, palette)
-        drawVerticalRails(canvas, originX, topY, bottomY, dividerY, cols, cellW, textSize, b, framePaint, palette)
+        val dividerBaselineY = h * 0.72f
+        val dividerLineY = dividerBaselineY - textSize * 0.30f
+        drawHorizontalDivider(canvas, originX, dividerBaselineY, cols, cellW, b, framePaint, palette)
+        drawFrameBottom(canvas, originX, bottomBaselineY, cols, cellW, b, framePaint, palette)
+        drawVerticalRails(canvas, originX, topBaselineY, bottomBaselineY, dividerBaselineY, cols, cellW, textSize, b, framePaint, palette)
 
-        val bodyTop = topY + textSize * 0.42f
-        val bodyBottom = dividerY - textSize * 0.45f
+        // Body strictly inside top border stroke and divider stroke with clean breathing room
+        val bodyTop = topLineY + 6f * density
+        val bodyBottom = dividerLineY - 6f * density
         val bodyH = (bodyBottom - bodyTop).coerceAtLeast(textSize * 3f)
 
         val showArt = config.asciiArtStyle != AsciiArtStyle.HIDDEN
-        val artBoxSize = (bodyH * 0.94f).coerceAtMost(innerW * 0.36f)
-        val artLeftX = originX + cellW * 1.6f
+        val artBoxSize = (bodyH * 0.94f).coerceAtMost(innerW * 0.35f)
+        val artLeftX = originX + cellW * 1.5f
         val artTopY = bodyTop + (bodyH - artBoxSize) / 2f
 
         if (showArt) {
@@ -391,36 +394,49 @@ object AsciiWidgetRenderer {
         val textW = (textRightLimit - textX).coerceAtLeast(cellW * 8f)
 
         val titlePaint = createMonoPaint(textSize * 1.04f * textScale, palette.textPrimary, palette.shadowColor, bold = true, typeface = textFont)
-        val artistPaint = createMonoPaint(textSize * 0.90f * textScale, palette.textSecondary, palette.shadowColor, typeface = textFont)
-        val metaPaint = createMonoPaint(textSize * 0.84f, palette.accent, palette.shadowColor, typeface = frameFont)
+        val artistPaint = createMonoPaint(textSize * 0.88f * textScale, palette.textSecondary, palette.shadowColor, typeface = textFont)
+        val metaPaint = createMonoPaint(textSize * 0.82f, palette.accent, palette.shadowColor, typeface = frameFont)
         val maxTitleCols = (textW / titlePaint.measureText("M").coerceAtLeast(cellW * 0.7f)).toInt().coerceAtLeast(8)
         val maxMetaCols = (textW / metaPaint.measureText("M").coerceAtLeast(cellW * 0.7f)).toInt().coerceAtLeast(8)
 
         val speedBadge = formatSpeedBadge(media.playbackSpeed, config)
         val showProg = config.showProgressBar && media.durationMs > 0L
-        if (showProg) {
-            canvas.drawText(truncate(media.title, maxTitleCols), textX, bodyTop + bodyH * 0.28f, titlePaint)
-            canvas.drawText(truncate(media.artist.ifBlank { media.appLabel }, maxTitleCols), textX, bodyTop + bodyH * 0.56f, artistPaint)
+        val distinctArtist = media.artist.takeIf { it.isNotBlank() && !it.equals(media.appLabel, ignoreCase = true) }
+
+        if (showProg && distinctArtist != null) {
+            canvas.drawText(truncate(media.title, maxTitleCols), textX, bodyTop + bodyH * 0.27f, titlePaint)
+            canvas.drawText(truncate(distinctArtist, maxTitleCols), textX, bodyTop + bodyH * 0.56f, artistPaint)
 
             val timeLabel = formatDuration(media.positionMs) + speedBadge
             val barChars = (maxMetaCols - timeLabel.length - 3).coerceIn(5, 14)
             val bar = buildAsciiProgressBar(media.progressFraction, barChars)
             canvas.drawText("$bar $timeLabel", textX, bodyTop + bodyH * 0.85f, metaPaint)
+        } else if (showProg) {
+            // No redundant app name when artist is blank (e.g. audiobooks) -> cleaner 2-line layout
+            canvas.drawText(truncate(media.title, maxTitleCols), textX, bodyTop + bodyH * 0.36f, titlePaint)
+            val timeLabel = formatDuration(media.positionMs) + speedBadge
+            val barChars = (maxMetaCols - timeLabel.length - 3).coerceIn(5, 14)
+            val bar = buildAsciiProgressBar(media.progressFraction, barChars)
+            canvas.drawText("$bar $timeLabel", textX, bodyTop + bodyH * 0.74f, metaPaint)
         } else {
             canvas.drawText(truncate(media.title, maxTitleCols), textX, bodyTop + bodyH * 0.40f, titlePaint)
-            val sub = media.artist.ifBlank { media.appLabel } + (if (speedBadge.isNotEmpty()) " $speedBadge" else "")
+            val sub = (distinctArtist ?: media.appLabel) + (if (speedBadge.isNotEmpty()) " $speedBadge" else "")
             canvas.drawText(truncate(sub, maxTitleCols), textX, bodyTop + bodyH * 0.72f, artistPaint)
         }
 
+        // Controls centered strictly inside (dividerLineY .. bottomLineY) so they NEVER overlap the bottom border
         val (prevLbl, playLbl, nextLbl) = buildTransportLabels(media, config, spacious = true)
-        val controlsBandCenterY = h * 0.865f
+        val ctrlInteriorTop = dividerLineY + 3f * density
+        val ctrlInteriorBottom = bottomLineY - 3f * density
+        val ctrlInteriorH = (ctrlInteriorBottom - ctrlInteriorTop).coerceAtLeast(textSize * 1.2f)
+        val controlsBandCenterY = (ctrlInteriorTop + ctrlInteriorBottom) * 0.5f
         val textBaselineY = controlsBandCenterY + textSize * 0.34f
-        val ctrlPaint = createMonoPaint(textSize * 0.98f, palette.textPrimary, palette.shadowColor, bold = true, typeface = frameFont)
-        val activeCtrlPaint = createMonoPaint(textSize * 1.02f, palette.accent, palette.shadowColor, bold = true, typeface = frameFont)
+        val ctrlPaint = createMonoPaint(textSize * 0.96f, palette.textPrimary, palette.shadowColor, bold = true, typeface = frameFont)
+        val activeCtrlPaint = createMonoPaint(textSize * 0.98f, palette.accent, palette.shadowColor, bold = true, typeface = frameFont)
 
         val colW = w / 3f
-        val pillW = (cellW * 7.2f).coerceAtMost(colW * 0.78f)
-        val pillH = textSize * 1.48f
+        val pillW = (cellW * 7.0f).coerceAtMost(colW * 0.76f)
+        val pillH = minOf(textSize * 1.38f, ctrlInteriorH * 0.88f)
 
         drawCentered(canvas, prevLbl, colW * 0.5f, textBaselineY, ctrlPaint)
         drawControlPill(canvas, colW * 1.5f, controlsBandCenterY, pillW, pillH, density, palette)
@@ -1058,13 +1074,24 @@ object AsciiWidgetRenderer {
         sb.append(b.tr)
 
         for (i in 0 until sb.length.coerceAtMost(cols)) {
-            val ch = sb[i].toString()
+            val c = sb[i]
             val paint = when {
                 i in leftStart until (leftStart + leftText.length) -> accentPaint
                 rightStart > 0 && rightFull != null && i in rightStart until (rightStart + rightFull.length) -> rightPaint
                 else -> borderPaint
             }
-            canvas.drawText(ch, originX + i * cellW, y, paint)
+            // Draw equalizer bars slightly narrower with crisp gaps so bars don't merge into a solid block
+            if (c in '\u2581'..'\u2588') {
+                val level = (c.code - 0x2580) / 8f
+                val barMaxH = basePaint.textSize * 0.74f
+                val barH = (barMaxH * level).coerceAtLeast(1.5f)
+                val barLeft = originX + i * cellW + cellW * 0.16f
+                val barRight = originX + (i + 1) * cellW - cellW * 0.16f
+                val barBottom = y - basePaint.textSize * 0.04f
+                canvas.drawRect(barLeft, barBottom - barH, barRight, barBottom, accentPaint)
+            } else {
+                canvas.drawText(c.toString(), originX + i * cellW, y, paint)
+            }
         }
     }
 
