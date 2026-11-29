@@ -2,6 +2,8 @@ package com.sujan.monodeck.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class LayoutMode(val label: String, val description: String) {
     AUTO("Auto (Responsive)", "Switches between 4×1 compact and 4×2 full based on widget size"),
@@ -29,6 +31,19 @@ enum class AsciiDetailLevel(val label: String, val rowsFull: Int, val rowsCompac
     ULTRA("Ultra Detail", 18, 8)
 }
 
+enum class ProgressBarStyle(val label: String, val sample: String) {
+    BLOCKS("Blocks", "███░░░"),
+    THIN_LINE("Thin Line", "━━━───"),
+    CLI_ARROW("CLI Arrow", "===>--"),
+    DOTS("Dots", "●●●○○○")
+}
+
+enum class TimeDisplayMode(val label: String, val sample: String) {
+    ELAPSED("Elapsed", "02:14"),
+    REMAINING("Remaining", "-01:48"),
+    PERCENT("Percent", "55%")
+}
+
 enum class AppDisplayStyle(val label: String) {
     ICON_ONLY("App Icons"),
     ICON_TINTED("Material Icons"),
@@ -44,7 +59,7 @@ enum class AppSortMode(val label: String, val description: String) {
 enum class PlayingDockMode(val label: String, val description: String) {
     ON_HEADPHONES("On Headphones / BT", "Show music apps strip inside the player whenever headphones or Bluetooth connect"),
     ALWAYS("Always Visible", "Always show your music apps strip inside the 4×2 player"),
-    SEPARATE("Separate View Only", "Keep player full-height and switch via [APPS] button")
+    SEPARATE("Separate View Only", "Keep player full-height and toggle apps via [APPS]")
 }
 
 enum class WidgetFont(val label: String) {
@@ -107,13 +122,17 @@ data class DeckConfig(
     val asciiArtStyle: AsciiArtStyle = AsciiArtStyle.BLOCK_SHADE,
     val asciiColorMode: AsciiColorMode = AsciiColorMode.MONOCHROME,
     val asciiDetailLevel: AsciiDetailLevel = AsciiDetailLevel.HIGH,
+    val progressBarStyle: ProgressBarStyle = ProgressBarStyle.BLOCKS,
+    val timeDisplayMode: TimeDisplayMode = TimeDisplayMode.ELAPSED,
     val appDisplayStyle: AppDisplayStyle = AppDisplayStyle.ICON_ONLY,
     val appSortMode: AppSortMode = AppSortMode.PINNED_ORDER,
     val playingDockMode: PlayingDockMode = PlayingDockMode.ON_HEADPHONES,
+    val inlineDockOnTap: Boolean = true,
     val widgetFont: WidgetFont = WidgetFont.JETBRAINS_MONO,
     val colorSource: ColorSource = ColorSource.MATERIAL_YOU,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.TRANSLUCENT,
+    val ambientArtGlow: Boolean = false,
     val borderStyle: BorderStyle = BorderStyle.SINGLE,
     val idleMode: IdleMode = IdleMode.ALWAYS_APPS,
     val showProgressBar: Boolean = true,
@@ -124,26 +143,112 @@ data class DeckConfig(
     val pauseTimeout: PauseTimeout = PauseTimeout.FIVE_MINUTES,
     val maxAppsShown: Int = 6,
     val pinnedPackages: List<String> = emptyList(),
-    val hasCustomizedApps: Boolean = false
+    val hasCustomizedApps: Boolean = false,
+    val ignoredPackages: Set<String> = emptySet()
 )
+
+object DeckConfigJson {
+    fun export(config: DeckConfig): String {
+        val obj = JSONObject().apply {
+            put("version", 1)
+            put("layoutMode", config.layoutMode.name)
+            put("asciiArtStyle", config.asciiArtStyle.name)
+            put("asciiColorMode", config.asciiColorMode.name)
+            put("asciiDetailLevel", config.asciiDetailLevel.name)
+            put("progressBarStyle", config.progressBarStyle.name)
+            put("timeDisplayMode", config.timeDisplayMode.name)
+            put("appDisplayStyle", config.appDisplayStyle.name)
+            put("appSortMode", config.appSortMode.name)
+            put("playingDockMode", config.playingDockMode.name)
+            put("inlineDockOnTap", config.inlineDockOnTap)
+            put("widgetFont", config.widgetFont.name)
+            put("colorSource", config.colorSource.name)
+            put("themeMode", config.themeMode.name)
+            put("backgroundStyle", config.backgroundStyle.name)
+            put("ambientArtGlow", config.ambientArtGlow)
+            put("borderStyle", config.borderStyle.name)
+            put("idleMode", config.idleMode.name)
+            put("showProgressBar", config.showProgressBar)
+            put("showEqualizer", config.showEqualizer)
+            put("smartAudiobookMode", config.smartAudiobookMode)
+            put("showBtBattery", config.showBtBattery)
+            put("autoSurfaceOnHeadphones", config.autoSurfaceOnHeadphones)
+            put("pauseTimeout", config.pauseTimeout.name)
+            put("maxAppsShown", config.maxAppsShown)
+            put("hasCustomizedApps", config.hasCustomizedApps)
+            put("pinnedPackages", JSONArray(config.pinnedPackages))
+            put("ignoredPackages", JSONArray(config.ignoredPackages.sorted()))
+        }
+        return obj.toString(2)
+    }
+
+    fun import(json: String): DeckConfig? {
+        return runCatching {
+            val obj = JSONObject(json)
+            val pinned = mutableListOf<String>()
+            obj.optJSONArray("pinnedPackages")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { pinned.add(it) }
+                }
+            }
+            val ignored = linkedSetOf<String>()
+            obj.optJSONArray("ignoredPackages")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { ignored.add(it) }
+                }
+            }
+            DeckConfig(
+                layoutMode = enumOpt(obj, "layoutMode", LayoutMode.AUTO),
+                asciiArtStyle = enumOpt(obj, "asciiArtStyle", AsciiArtStyle.BLOCK_SHADE),
+                asciiColorMode = enumOpt(obj, "asciiColorMode", AsciiColorMode.MONOCHROME),
+                asciiDetailLevel = enumOpt(obj, "asciiDetailLevel", AsciiDetailLevel.HIGH),
+                progressBarStyle = enumOpt(obj, "progressBarStyle", ProgressBarStyle.BLOCKS),
+                timeDisplayMode = enumOpt(obj, "timeDisplayMode", TimeDisplayMode.ELAPSED),
+                appDisplayStyle = enumOpt(obj, "appDisplayStyle", AppDisplayStyle.ICON_ONLY),
+                appSortMode = enumOpt(obj, "appSortMode", AppSortMode.PINNED_ORDER),
+                playingDockMode = enumOpt(obj, "playingDockMode", PlayingDockMode.ON_HEADPHONES),
+                inlineDockOnTap = obj.optBoolean("inlineDockOnTap", true),
+                widgetFont = enumOpt(obj, "widgetFont", WidgetFont.JETBRAINS_MONO),
+                colorSource = enumOpt(obj, "colorSource", ColorSource.MATERIAL_YOU),
+                themeMode = enumOpt(obj, "themeMode", ThemeMode.SYSTEM),
+                backgroundStyle = enumOpt(obj, "backgroundStyle", BackgroundStyle.TRANSLUCENT),
+                ambientArtGlow = obj.optBoolean("ambientArtGlow", false),
+                borderStyle = enumOpt(obj, "borderStyle", BorderStyle.SINGLE),
+                idleMode = enumOpt(obj, "idleMode", IdleMode.ALWAYS_APPS),
+                showProgressBar = obj.optBoolean("showProgressBar", true),
+                showEqualizer = obj.optBoolean("showEqualizer", true),
+                smartAudiobookMode = obj.optBoolean("smartAudiobookMode", true),
+                showBtBattery = obj.optBoolean("showBtBattery", true),
+                autoSurfaceOnHeadphones = obj.optBoolean("autoSurfaceOnHeadphones", true),
+                pauseTimeout = enumOpt(obj, "pauseTimeout", PauseTimeout.FIVE_MINUTES),
+                maxAppsShown = obj.optInt("maxAppsShown", 6).coerceIn(2, 6),
+                pinnedPackages = pinned,
+                hasCustomizedApps = obj.optBoolean("hasCustomizedApps", pinned.isNotEmpty()),
+                ignoredPackages = ignored
+            )
+        }.getOrNull()
+    }
+
+    private inline fun <reified T : Enum<T>> enumOpt(obj: JSONObject, key: String, default: T): T {
+        val raw = obj.optString(key, "")
+        if (raw.isBlank()) return default
+        return runCatching { enumValueOf<T>(raw) }.getOrDefault(default)
+    }
+}
 
 class DeckPreferences(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Loads global default configuration. */
     fun load(): DeckConfig = loadWithPrefix("")
 
-    /** Saves global default configuration. */
     fun save(config: DeckConfig) = saveWithPrefix("", config)
 
-    /** Returns true if a specific placed widget has an independent profile override. */
     fun hasCustomProfile(widgetId: Int): Boolean {
         if (widgetId <= 0) return false
         return prefs.getBoolean("w_${widgetId}_enabled", false)
     }
 
-    /** Loads a placed widget's profile, falling back to global default if uncustomized. */
     fun loadForWidget(widgetId: Int): DeckConfig {
         return if (hasCustomProfile(widgetId)) {
             loadWithPrefix("w_${widgetId}_")
@@ -152,7 +257,6 @@ class DeckPreferences(context: Context) {
         }
     }
 
-    /** Saves an independent profile for a specific placed widget. */
     fun saveForWidget(widgetId: Int, config: DeckConfig) {
         if (widgetId <= 0) {
             save(config)
@@ -162,7 +266,6 @@ class DeckPreferences(context: Context) {
         saveWithPrefix("w_${widgetId}_", config)
     }
 
-    /** Resets a placed widget back to inheriting the global default profile. */
     fun clearWidgetProfile(widgetId: Int) {
         if (widgetId <= 0) return
         val prefix = "w_${widgetId}_"
@@ -171,12 +274,10 @@ class DeckPreferences(context: Context) {
         editor.apply()
     }
 
-    /** Records a timestamp when a music/audio app becomes active for MRU dock sorting. */
     fun recordAppUsed(packageName: String, timestampMs: Long = System.currentTimeMillis()) {
         if (packageName.isBlank()) return
         val map = getAppMruMap().toMutableMap()
         map[packageName] = timestampMs
-        // Keep only the 30 most recent entries
         val trimmed = map.entries.sortedByDescending { it.value }.take(30)
         val encoded = trimmed.joinToString("|") { "${it.key}=${it.value}" }
         prefs.edit().putString(KEY_MRU_MAP, encoded).apply()
@@ -202,18 +303,24 @@ class DeckPreferences(context: Context) {
     private fun loadWithPrefix(p: String): DeckConfig {
         val pinnedRaw = prefs.getString("${p}$KEY_PINNED_PACKAGES", "") ?: ""
         val pinned = pinnedRaw.split("|").filter { it.isNotBlank() }
+        val ignoredRaw = prefs.getString("${p}$KEY_IGNORED_PACKAGES", "") ?: ""
+        val ignored = ignoredRaw.split("|").filter { it.isNotBlank() }.toSet()
         return DeckConfig(
             layoutMode = enumOrDefault(prefs.getString("${p}$KEY_LAYOUT_MODE", null), LayoutMode.AUTO),
             asciiArtStyle = enumOrDefault(prefs.getString("${p}$KEY_ART_STYLE", null), AsciiArtStyle.BLOCK_SHADE),
             asciiColorMode = enumOrDefault(prefs.getString("${p}$KEY_ART_COLOR_MODE", null), AsciiColorMode.MONOCHROME),
             asciiDetailLevel = enumOrDefault(prefs.getString("${p}$KEY_ART_DETAIL", null), AsciiDetailLevel.HIGH),
+            progressBarStyle = enumOrDefault(prefs.getString("${p}$KEY_BAR_STYLE", null), ProgressBarStyle.BLOCKS),
+            timeDisplayMode = enumOrDefault(prefs.getString("${p}$KEY_TIME_MODE", null), TimeDisplayMode.ELAPSED),
             appDisplayStyle = enumOrDefault(prefs.getString("${p}$KEY_APP_DISPLAY_STYLE", null), AppDisplayStyle.ICON_ONLY),
             appSortMode = enumOrDefault(prefs.getString("${p}$KEY_APP_SORT_MODE", null), AppSortMode.PINNED_ORDER),
             playingDockMode = enumOrDefault(prefs.getString("${p}$KEY_PLAYING_DOCK_MODE", null), PlayingDockMode.ON_HEADPHONES),
+            inlineDockOnTap = prefs.getBoolean("${p}$KEY_INLINE_DOCK_TAP", true),
             widgetFont = enumOrDefault(prefs.getString("${p}$KEY_WIDGET_FONT", null), WidgetFont.JETBRAINS_MONO),
             colorSource = enumOrDefault(prefs.getString("${p}$KEY_COLOR_SOURCE", null), ColorSource.MATERIAL_YOU),
             themeMode = enumOrDefault(prefs.getString("${p}$KEY_THEME_MODE", null), ThemeMode.SYSTEM),
             backgroundStyle = enumOrDefault(prefs.getString("${p}$KEY_BG_STYLE", null), BackgroundStyle.TRANSLUCENT),
+            ambientArtGlow = prefs.getBoolean("${p}$KEY_AMBIENT_GLOW", false),
             borderStyle = enumOrDefault(prefs.getString("${p}$KEY_BORDER_STYLE", null), BorderStyle.SINGLE),
             idleMode = enumOrDefault(prefs.getString("${p}$KEY_IDLE_MODE", null), IdleMode.ALWAYS_APPS),
             showProgressBar = prefs.getBoolean("${p}$KEY_SHOW_PROGRESS", true),
@@ -224,7 +331,8 @@ class DeckPreferences(context: Context) {
             pauseTimeout = enumOrDefault(prefs.getString("${p}$KEY_PAUSE_TIMEOUT", null), PauseTimeout.FIVE_MINUTES),
             maxAppsShown = prefs.getInt("${p}$KEY_MAX_APPS", 6).coerceIn(2, 6),
             pinnedPackages = pinned,
-            hasCustomizedApps = prefs.getBoolean("${p}$KEY_CUSTOMIZED_APPS", false)
+            hasCustomizedApps = prefs.getBoolean("${p}$KEY_CUSTOMIZED_APPS", false),
+            ignoredPackages = ignored
         )
     }
 
@@ -234,13 +342,17 @@ class DeckPreferences(context: Context) {
             .putString("${p}$KEY_ART_STYLE", config.asciiArtStyle.name)
             .putString("${p}$KEY_ART_COLOR_MODE", config.asciiColorMode.name)
             .putString("${p}$KEY_ART_DETAIL", config.asciiDetailLevel.name)
+            .putString("${p}$KEY_BAR_STYLE", config.progressBarStyle.name)
+            .putString("${p}$KEY_TIME_MODE", config.timeDisplayMode.name)
             .putString("${p}$KEY_APP_DISPLAY_STYLE", config.appDisplayStyle.name)
             .putString("${p}$KEY_APP_SORT_MODE", config.appSortMode.name)
             .putString("${p}$KEY_PLAYING_DOCK_MODE", config.playingDockMode.name)
+            .putBoolean("${p}$KEY_INLINE_DOCK_TAP", config.inlineDockOnTap)
             .putString("${p}$KEY_WIDGET_FONT", config.widgetFont.name)
             .putString("${p}$KEY_COLOR_SOURCE", config.colorSource.name)
             .putString("${p}$KEY_THEME_MODE", config.themeMode.name)
             .putString("${p}$KEY_BG_STYLE", config.backgroundStyle.name)
+            .putBoolean("${p}$KEY_AMBIENT_GLOW", config.ambientArtGlow)
             .putString("${p}$KEY_BORDER_STYLE", config.borderStyle.name)
             .putString("${p}$KEY_IDLE_MODE", config.idleMode.name)
             .putBoolean("${p}$KEY_SHOW_PROGRESS", config.showProgressBar)
@@ -252,6 +364,7 @@ class DeckPreferences(context: Context) {
             .putInt("${p}$KEY_MAX_APPS", config.maxAppsShown.coerceIn(2, 6))
             .putString("${p}$KEY_PINNED_PACKAGES", config.pinnedPackages.joinToString("|"))
             .putBoolean("${p}$KEY_CUSTOMIZED_APPS", config.hasCustomizedApps)
+            .putString("${p}$KEY_IGNORED_PACKAGES", config.ignoredPackages.joinToString("|"))
             .apply()
     }
 
@@ -266,13 +379,17 @@ class DeckPreferences(context: Context) {
         private const val KEY_ART_STYLE = "art_style"
         private const val KEY_ART_COLOR_MODE = "art_color_mode"
         private const val KEY_ART_DETAIL = "art_detail"
+        private const val KEY_BAR_STYLE = "bar_style"
+        private const val KEY_TIME_MODE = "time_mode"
         private const val KEY_APP_DISPLAY_STYLE = "app_display_style"
         private const val KEY_APP_SORT_MODE = "app_sort_mode"
         private const val KEY_PLAYING_DOCK_MODE = "playing_dock_mode"
+        private const val KEY_INLINE_DOCK_TAP = "inline_dock_tap"
         private const val KEY_WIDGET_FONT = "widget_font"
         private const val KEY_COLOR_SOURCE = "color_source"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_BG_STYLE = "bg_style"
+        private const val KEY_AMBIENT_GLOW = "ambient_glow"
         private const val KEY_BORDER_STYLE = "border_style"
         private const val KEY_IDLE_MODE = "idle_mode"
         private const val KEY_SHOW_PROGRESS = "show_progress"
@@ -284,6 +401,7 @@ class DeckPreferences(context: Context) {
         private const val KEY_MAX_APPS = "max_apps"
         private const val KEY_PINNED_PACKAGES = "pinned_packages"
         private const val KEY_CUSTOMIZED_APPS = "customized_apps"
+        private const val KEY_IGNORED_PACKAGES = "ignored_packages"
         private const val KEY_MRU_MAP = "app_mru_map"
     }
 }

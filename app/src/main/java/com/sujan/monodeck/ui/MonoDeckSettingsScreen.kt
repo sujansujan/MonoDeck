@@ -39,13 +39,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -99,6 +102,7 @@ import com.sujan.monodeck.data.BackgroundStyle
 import com.sujan.monodeck.data.BorderStyle
 import com.sujan.monodeck.data.ColorSource
 import com.sujan.monodeck.data.DeckConfig
+import com.sujan.monodeck.data.DeckConfigJson
 import com.sujan.monodeck.data.DeckPreferences
 import com.sujan.monodeck.data.DeckRuntimeStore
 import com.sujan.monodeck.data.IdleMode
@@ -108,8 +112,10 @@ import com.sujan.monodeck.data.MusicAppInfo
 import com.sujan.monodeck.data.MusicAppRepository
 import com.sujan.monodeck.data.PauseTimeout
 import com.sujan.monodeck.data.PlayingDockMode
+import com.sujan.monodeck.data.ProgressBarStyle
 import com.sujan.monodeck.data.ResolvedDeckMode
 import com.sujan.monodeck.data.ThemeMode
+import com.sujan.monodeck.data.TimeDisplayMode
 import com.sujan.monodeck.data.WidgetFont
 import com.sujan.monodeck.media.AudioOutputMonitor
 import com.sujan.monodeck.media.MediaMonitorService
@@ -177,6 +183,54 @@ fun MonoDeckSettingsScreen(
     var allApps by remember { mutableStateOf<List<MusicAppInfo>>(emptyList()) }
     var isLoadingAllApps by remember { mutableStateOf(false) }
     var showAppPickerDialog by remember { mutableStateOf(false) }
+    var showIgnoredPickerDialog by remember { mutableStateOf(false) }
+
+    fun updateConfig(transform: (DeckConfig) -> DeckConfig) {
+        val updated = transform(config)
+        config = updated
+        if (activeProfileId == GLOBAL_PROFILE_ID) {
+            prefs.save(updated)
+        } else {
+            prefs.saveForWidget(activeProfileId, updated)
+            hasCustomProfile = true
+        }
+        MonoDeckWidgetProvider.updateAllWidgets(context)
+    }
+
+    val exportPresetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(DeckConfigJson.export(config).toByteArray(Charsets.UTF_8))
+                }
+                true
+            }.getOrDefault(false)
+            Toast.makeText(
+                context,
+                if (ok) "Preset exported!" else "Could not export preset",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val importPresetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val imported = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { DeckConfigJson.import(it) }
+            if (imported != null) {
+                updateConfig { imported }
+                MediaMonitorService.instance?.refreshSessionsNow()
+                Toast.makeText(context, "Preset imported!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Invalid MonoDeck preset JSON", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     // Fast startup path (~4ms): resolve ONLY the active music apps instead of scanning 200+ installed apps
     LaunchedEffect(config.pinnedPackages, config.hasCustomizedApps, config.maxAppsShown, config.appSortMode) {
@@ -185,9 +239,9 @@ fun MonoDeckSettingsScreen(
         }
     }
 
-    // Load full installed app list lazily ONLY when the user opens "Choose Apps"
-    LaunchedEffect(showAppPickerDialog) {
-        if (showAppPickerDialog && allApps.isEmpty() && !isLoadingAllApps) {
+    // Load full installed app list lazily ONLY when the user opens either app picker dialog
+    LaunchedEffect(showAppPickerDialog, showIgnoredPickerDialog) {
+        if ((showAppPickerDialog || showIgnoredPickerDialog) && allApps.isEmpty() && !isLoadingAllApps) {
             isLoadingAllApps = true
             allApps = withContext(Dispatchers.IO) { appRepo.getAllLaunchableApps() }
             isLoadingAllApps = false
@@ -204,18 +258,6 @@ fun MonoDeckSettingsScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    fun updateConfig(transform: (DeckConfig) -> DeckConfig) {
-        val updated = transform(config)
-        config = updated
-        if (activeProfileId == GLOBAL_PROFILE_ID) {
-            prefs.save(updated)
-        } else {
-            prefs.saveForWidget(activeProfileId, updated)
-            hasCustomProfile = true
-        }
-        MonoDeckWidgetProvider.updateAllWidgets(context)
     }
 
     val scrollState = rememberScrollState()
@@ -469,6 +511,13 @@ fun MonoDeckSettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                SwitchRow(
+                    title = "Expand Dock In-Place on [APPS]",
+                    subtitle = "Tapping [APPS] on a 4×2 player reveals the bottom dock without leaving Now Playing",
+                    checked = config.inlineDockOnTap,
+                    onCheckedChange = { checked -> updateConfig { it.copy(inlineDockOnTap = checked) } }
+                )
+
                 HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
                 selectedApps.forEachIndexed { idx, app ->
@@ -651,10 +700,30 @@ fun MonoDeckSettingsScreen(
 
                 SwitchRow(
                     title = "ASCII Progress Bar",
-                    subtitle = "Render [█████░░░░░] & track timer in Now Playing",
+                    subtitle = "Render progress bar & timer in Now Playing",
                     checked = config.showProgressBar,
                     onCheckedChange = { checked -> updateConfig { it.copy(showProgressBar = checked) } }
                 )
+
+                if (config.showProgressBar) {
+                    OptionLabel("Progress Bar Style")
+                    OptionGrid(
+                        items = ProgressBarStyle.entries,
+                        columns = 2,
+                        selected = config.progressBarStyle,
+                        label = { "${it.label} (${it.sample})" },
+                        onSelect = { style -> updateConfig { it.copy(progressBarStyle = style) } }
+                    )
+
+                    OptionLabel("Timer Display")
+                    OptionGrid(
+                        items = TimeDisplayMode.entries,
+                        columns = 3,
+                        selected = config.timeDisplayMode,
+                        label = { "${it.label}" },
+                        onSelect = { tm -> updateConfig { it.copy(timeDisplayMode = tm) } }
+                    )
+                }
 
                 SwitchRow(
                     title = "ASCII Equalizer (▁▄█▆)",
@@ -700,12 +769,41 @@ fun MonoDeckSettingsScreen(
                     label = { it.label },
                     onSelect = { bg -> updateConfig { it.copy(backgroundStyle = bg) } }
                 )
+
+                SwitchRow(
+                    title = "Ambient Album-Art Glow",
+                    subtitle = "Wash a subtle color gradient from the active album cover behind the ASCII frame",
+                    checked = config.ambientArtGlow,
+                    onCheckedChange = { checked -> updateConfig { it.copy(ambientArtGlow = checked) } }
+                )
             }
 
             // 6. Contextual Behavior
             SectionHeader("CONTEXTUAL & AUDIOBOOK BEHAVIOR")
 
             FlatCard {
+                FilledTonalButton(
+                    onClick = { showIgnoredPickerDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (config.ignoredPackages.isEmpty()) {
+                            "Ignored Media Apps (None)"
+                        } else {
+                            "Ignored Media Apps (${config.ignoredPackages.size} blocked)"
+                        }
+                    )
+                }
+                Text(
+                    text = "Block video, browser, or social apps (e.g. YouTube, Chrome) so they never hijack the music widget.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
                 SwitchRow(
                     title = "Smart Audiobook & Podcast Mode",
                     subtitle = "Show playback speed (e.g. 1.6x) and rewind/forward badges for seek-only players",
@@ -785,12 +883,46 @@ fun MonoDeckSettingsScreen(
                 )
             }
 
+            // 7. Backup & Share Preset
+            SectionHeader("BACKUP & PRESETS")
+
+            FlatCard {
+                Text(
+                    text = "Export the active profile as JSON to share presets or restore on another phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { exportPresetLauncher.launch("monodeck-preset.json") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export JSON")
+                    }
+                    OutlinedButton(
+                        onClick = { importPresetLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import JSON")
+                    }
+                }
+            }
+
             Spacer(Modifier.height(24.dp))
         }
     }
 
     if (showAppPickerDialog) {
         AppPickerDialog(
+            title = "Select Music & Audio Apps",
+            subtitle = "selected (up to 6 displayed on widget)",
             allApps = allApps,
             isLoading = isLoadingAllApps,
             initialSelected = selectedApps.map { it.packageName },
@@ -803,6 +935,28 @@ fun MonoDeckSettingsScreen(
                     )
                 }
                 showAppPickerDialog = false
+            }
+        )
+    }
+
+    if (showIgnoredPickerDialog) {
+        AppPickerDialog(
+            title = "Ignored Media Sources",
+            subtitle = "blocked from showing in widget",
+            allApps = allApps,
+            isLoading = isLoadingAllApps,
+            initialSelected = config.ignoredPackages.toList(),
+            onDismiss = { showIgnoredPickerDialog = false },
+            onSave = { blocked ->
+                val blockedSet = blocked.toSet()
+                updateConfig { it.copy(ignoredPackages = blockedSet) }
+                // Sync global ignored list as well so MediaMonitorService filters immediately
+                if (activeProfileId != GLOBAL_PROFILE_ID) {
+                    val global = prefs.load()
+                    prefs.save(global.copy(ignoredPackages = blockedSet))
+                }
+                MediaMonitorService.instance?.refreshSessionsNow()
+                showIgnoredPickerDialog = false
             }
         )
     }
@@ -1078,6 +1232,8 @@ private fun SwitchRow(
 
 @Composable
 private fun AppPickerDialog(
+    title: String,
+    subtitle: String,
     allApps: List<MusicAppInfo>,
     isLoading: Boolean,
     initialSelected: List<String>,
@@ -1097,7 +1253,7 @@ private fun AppPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select Music & Audio Apps", fontFamily = FontFamily.Monospace) },
+        title = { Text(title, fontFamily = FontFamily.Monospace) },
         text = {
             Column(
                 modifier = Modifier
@@ -1114,7 +1270,7 @@ private fun AppPickerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = if (isLoading) "Scanning installed apps..." else "${selected.size} selected (up to 6 displayed on widget)",
+                    text = if (isLoading) "Scanning installed apps..." else "${selected.size} $subtitle",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

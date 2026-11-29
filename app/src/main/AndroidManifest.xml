@@ -66,6 +66,7 @@
                 <action android:name="com.sujan.monodeck.ACTION_PREV" />
                 <action android:name="com.sujan.monodeck.ACTION_CYCLE_SESSION" />
                 <action android:name="com.sujan.monodeck.ACTION_TOGGLE_APPS" />
+                <action android:name="com.sujan.monodeck.ACTION_TOGGLE_INLINE_DOCK" />
                 <action android:name="com.sujan.monodeck.ACTION_BACK_TO_MEDIA" />
                 <action android:name="com.sujan.monodeck.ACTION_IDLE_TAP" />
                 <action android:name="com.sujan.monodeck.ACTION_REFRESH" />

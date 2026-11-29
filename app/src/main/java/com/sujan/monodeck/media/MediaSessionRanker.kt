@@ -33,7 +33,11 @@ object MediaSessionRanker {
         return state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
     }
 
-    fun isUsableCandidate(candidate: SessionCandidate): Boolean {
+    fun isUsableCandidate(
+        candidate: SessionCandidate,
+        ignoredPackages: Set<String> = emptySet()
+    ): Boolean {
+        if (candidate.packageName in ignoredPackages) return false
         if (!candidate.hasMetadata) return false
         if (isPlayingState(candidate.state)) return true
 
@@ -57,9 +61,10 @@ object MediaSessionRanker {
      */
     fun orderedUsableIndices(
         candidates: List<SessionCandidate>,
-        lastPlayingPackage: String?
+        lastPlayingPackage: String?,
+        ignoredPackages: Set<String> = emptySet()
     ): List<Int> {
-        val usable = candidates.filter { isUsableCandidate(it) }
+        val usable = candidates.filter { isUsableCandidate(it, ignoredPackages) }
         if (usable.isEmpty()) return emptyList()
 
         return usable.sortedWith(
@@ -72,8 +77,9 @@ object MediaSessionRanker {
 
     fun pickBestIndex(
         candidates: List<SessionCandidate>,
-        lastPlayingPackage: String?
-    ): Int? = orderedUsableIndices(candidates, lastPlayingPackage).firstOrNull()
+        lastPlayingPackage: String?,
+        ignoredPackages: Set<String> = emptySet()
+    ): Int? = orderedUsableIndices(candidates, lastPlayingPackage, ignoredPackages).firstOrNull()
 
     /**
      * Parses a short seek label from a custom action name (e.g. "Rewind 15 seconds" -> "-15",

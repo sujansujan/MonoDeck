@@ -174,7 +174,8 @@ class MediaMonitorService : NotificationListenerService() {
             )
         }
 
-        val orderedIndices = MediaSessionRanker.orderedUsableIndices(candidates, lastPlayingPackage)
+        val ignoredPackages = prefs.load().ignoredPackages
+        val orderedIndices = MediaSessionRanker.orderedUsableIndices(candidates, lastPlayingPackage, ignoredPackages)
         usableControllers = orderedIndices.mapNotNull { controllers.getOrNull(it) }
 
         val pinned = manuallyPinnedPackage?.let { pkg ->

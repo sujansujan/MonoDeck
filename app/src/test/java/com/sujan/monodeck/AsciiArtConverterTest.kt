@@ -106,9 +106,15 @@ class AsciiArtConverterTest {
     @Test
     fun progressBarAndDurationFormatCleanly() {
         assertEquals("[█████░░░░░]", AsciiWidgetRenderer.buildAsciiProgressBar(0.5f, 10))
+        assertEquals("[█████░░░░░]", AsciiWidgetRenderer.buildAsciiProgressBar(0.5f, 10, com.sujan.monodeck.data.ProgressBarStyle.BLOCKS))
+        assertEquals("[━━━━━─────]", AsciiWidgetRenderer.buildAsciiProgressBar(0.5f, 10, com.sujan.monodeck.data.ProgressBarStyle.THIN_LINE))
+        assertEquals("[====>-----]", AsciiWidgetRenderer.buildAsciiProgressBar(0.5f, 10, com.sujan.monodeck.data.ProgressBarStyle.CLI_ARROW))
+        assertEquals("[●●●●●○○○○○]", AsciiWidgetRenderer.buildAsciiProgressBar(0.5f, 10, com.sujan.monodeck.data.ProgressBarStyle.DOTS))
         assertEquals("[██████████]", AsciiWidgetRenderer.buildAsciiProgressBar(1.2f, 10))
         assertEquals("02:14", AsciiWidgetRenderer.formatDuration(134_000L))
         assertEquals("42:50:52", AsciiWidgetRenderer.formatDuration(154_252_000L))
+        assertEquals("-01:46", AsciiWidgetRenderer.formatTimeDisplay(134_000L, 240_000L, com.sujan.monodeck.data.TimeDisplayMode.REMAINING))
+        assertEquals("56%", AsciiWidgetRenderer.formatTimeDisplay(134_000L, 240_000L, com.sujan.monodeck.data.TimeDisplayMode.PERCENT))
         val cfg = com.sujan.monodeck.data.DeckConfig(smartAudiobookMode = true)
         assertEquals("·1.6x", AsciiWidgetRenderer.formatSpeedBadge(1.6f, cfg))
         assertEquals("·1.25x", AsciiWidgetRenderer.formatSpeedBadge(1.25f, cfg))

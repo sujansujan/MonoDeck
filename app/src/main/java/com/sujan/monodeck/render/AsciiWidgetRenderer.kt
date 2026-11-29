@@ -4,10 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.graphics.ColorUtils
 import com.sujan.monodeck.data.AppDisplayStyle
@@ -19,7 +22,9 @@ import com.sujan.monodeck.data.DeckConfig
 import com.sujan.monodeck.data.DeckStateResolver
 import com.sujan.monodeck.data.MediaSnapshot
 import com.sujan.monodeck.data.MusicAppInfo
+import com.sujan.monodeck.data.ProgressBarStyle
 import com.sujan.monodeck.data.ResolvedDeckMode
+import com.sujan.monodeck.data.TimeDisplayMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -55,7 +60,8 @@ object AsciiWidgetRenderer {
         media: MediaSnapshot?,
         apps: List<MusicAppInfo>,
         audioDevice: AudioDeviceState,
-        hasNotificationAccess: Boolean
+        hasNotificationAccess: Boolean,
+        inlineDockExpanded: Boolean = false
     ): Bitmap {
         val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.5f)
         val safeW = widthDp.coerceIn(180, 540)
@@ -81,13 +87,19 @@ object AsciiWidgetRenderer {
             return bitmap
         }
 
+        val cardRadius = 16f * density
+        val cardRect = RectF(0f, 0f, pxW.toFloat(), pxH.toFloat())
         if (config.backgroundStyle != BackgroundStyle.TRANSPARENT) {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = palette.background
                 style = Paint.Style.FILL
             }
-            val radius = 16f * density
-            canvas.drawRoundRect(RectF(0f, 0f, pxW.toFloat(), pxH.toFloat()), radius, radius, bgPaint)
+            canvas.drawRoundRect(cardRect, cardRadius, cardRadius, bgPaint)
+        }
+
+        // Optional ambient album-art glow softly washing behind the ASCII card
+        if (config.ambientArtGlow && mode == ResolvedDeckMode.NOW_PLAYING && media?.albumArt != null) {
+            drawAmbientArtGlow(canvas, media.albumArt, cardRect, cardRadius, palette)
         }
 
         when (mode) {
@@ -105,11 +117,12 @@ object AsciiWidgetRenderer {
                     config = config,
                     audioDevice = audioDevice,
                     compact = compact,
-                    hasApps = apps.isNotEmpty()
+                    hasApps = apps.isNotEmpty(),
+                    inlineDockExpanded = inlineDockExpanded
                 )
                 when {
                     compact -> drawNowPlayingCompact(canvas, pxW, pxH, density, config, palette, track, textFont, frameFont, textScale)
-                    showDock -> drawNowPlayingFullWithDock(context, canvas, pxW, pxH, density, config, palette, track, apps, audioDevice, textFont, frameFont, textScale)
+                    showDock -> drawNowPlayingFullWithDock(context, canvas, pxW, pxH, density, config, palette, track, apps, audioDevice, inlineDockExpanded, textFont, frameFont, textScale)
                     else -> drawNowPlayingFull(canvas, pxW, pxH, density, config, palette, track, audioDevice, textFont, frameFont, textScale)
                 }
             }
@@ -148,8 +161,12 @@ object AsciiWidgetRenderer {
     private fun buildAudioRightTag(
         audioDevice: AudioDeviceState,
         config: DeckConfig,
-        showDock: Boolean
+        showDock: Boolean,
+        inlineDockExpanded: Boolean = false
     ): String {
+        if (showDock && inlineDockExpanded && !audioDevice.isExternalAudioConnected) {
+            return " ✕ "
+        }
         if (!showDock) return " APPS "
         if (!audioDevice.isExternalAudioConnected) return " APPS "
         val bat = if (config.showBtBattery && audioDevice.batteryLevel != null) {
@@ -203,6 +220,7 @@ object AsciiWidgetRenderer {
         media: MediaSnapshot,
         apps: List<MusicAppInfo>,
         audioDevice: AudioDeviceState,
+        inlineDockExpanded: Boolean,
         textFont: Typeface,
         frameFont: Typeface,
         textScale: Float
@@ -223,7 +241,7 @@ object AsciiWidgetRenderer {
         val topLineY = topBaselineY - textSize * 0.30f
         val bottomLineY = bottomBaselineY - textSize * 0.30f
 
-        val rightTag = buildAudioRightTag(audioDevice, config, showDock = true)
+        val rightTag = buildAudioRightTag(audioDevice, config, showDock = true, inlineDockExpanded = inlineDockExpanded)
         val maxHeaderName = (cols - rightTag.length - 8).coerceIn(10, 22)
         val headerTag = buildHeaderLeftTag(media, config, maxHeaderName)
         drawFrameHeader(canvas, originX, topBaselineY, cols, cellW, b, headerTag, rightTag, framePaint, palette)
@@ -272,9 +290,9 @@ object AsciiWidgetRenderer {
         val metaZoneH = bodyH * 0.56f
         canvas.drawText(truncate(media.title, maxTitleChars), rightStart, bodyTop + metaZoneH * 0.42f, titlePaint)
         if (config.showProgressBar && media.durationMs > 0L) {
-            val timeLabel = formatDuration(media.positionMs) + speedBadge
+            val timeLabel = formatTimeDisplay(media.positionMs, media.durationMs, config.timeDisplayMode) + speedBadge
             val barChars = (maxMetaCols - timeLabel.length - 3).coerceIn(4, 12)
-            val bar = buildAsciiProgressBar(media.progressFraction, barChars)
+            val bar = buildAsciiProgressBar(media.progressFraction, barChars, config.progressBarStyle)
             canvas.drawText("$bar $timeLabel", rightStart, bodyTop + metaZoneH * 0.88f, metaPaint)
         } else {
             val sub = media.artist.ifBlank { media.appLabel } + (if (speedBadge.isNotEmpty()) " $speedBadge" else "")
@@ -407,16 +425,16 @@ object AsciiWidgetRenderer {
             canvas.drawText(truncate(media.title, maxTitleCols), textX, bodyTop + bodyH * 0.27f, titlePaint)
             canvas.drawText(truncate(distinctArtist, maxTitleCols), textX, bodyTop + bodyH * 0.56f, artistPaint)
 
-            val timeLabel = formatDuration(media.positionMs) + speedBadge
+            val timeLabel = formatTimeDisplay(media.positionMs, media.durationMs, config.timeDisplayMode) + speedBadge
             val barChars = (maxMetaCols - timeLabel.length - 3).coerceIn(5, 14)
-            val bar = buildAsciiProgressBar(media.progressFraction, barChars)
+            val bar = buildAsciiProgressBar(media.progressFraction, barChars, config.progressBarStyle)
             canvas.drawText("$bar $timeLabel", textX, bodyTop + bodyH * 0.85f, metaPaint)
         } else if (showProg) {
             // No redundant app name when artist is blank (e.g. audiobooks) -> cleaner 2-line layout
             canvas.drawText(truncate(media.title, maxTitleCols), textX, bodyTop + bodyH * 0.36f, titlePaint)
-            val timeLabel = formatDuration(media.positionMs) + speedBadge
+            val timeLabel = formatTimeDisplay(media.positionMs, media.durationMs, config.timeDisplayMode) + speedBadge
             val barChars = (maxMetaCols - timeLabel.length - 3).coerceIn(5, 14)
-            val bar = buildAsciiProgressBar(media.progressFraction, barChars)
+            val bar = buildAsciiProgressBar(media.progressFraction, barChars, config.progressBarStyle)
             canvas.drawText("$bar $timeLabel", textX, bodyTop + bodyH * 0.74f, metaPaint)
         } else {
             canvas.drawText(truncate(media.title, maxTitleCols), textX, bodyTop + bodyH * 0.40f, titlePaint)
@@ -507,7 +525,7 @@ object AsciiWidgetRenderer {
         canvas.drawText(truncate(media.title, maxLeftChars), textX, midY - textSize * 0.08f, titlePaint)
         val subLine = if (config.showProgressBar && media.durationMs > 0L) {
             val barLen = (maxLeftChars - speedBadge.length - 2).coerceIn(4, 9)
-            buildAsciiProgressBar(media.progressFraction, barLen) + speedBadge
+            buildAsciiProgressBar(media.progressFraction, barLen, config.progressBarStyle) + speedBadge
         } else {
             media.artist.ifBlank { media.appLabel } + (if (speedBadge.isNotEmpty()) " $speedBadge" else "")
         }
@@ -1204,10 +1222,88 @@ object AsciiWidgetRenderer {
         }
     }
 
-    fun buildAsciiProgressBar(fraction: Float, slots: Int): String {
+    private fun drawAmbientArtGlow(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        cardRect: RectF,
+        cardRadius: Float,
+        palette: DeckPalette
+    ) {
+        val sample = runCatching { Bitmap.createScaledBitmap(bitmap, 4, 4, true) }.getOrNull() ?: return
+        val leftColor = sample.getPixel(1, 1)
+        val rightColor = sample.getPixel(2, 2)
+        if (sample !== bitmap) sample.recycle()
+
+        val saveCount = canvas.save()
+        val clipPath = Path().apply { addRoundRect(cardRect, cardRadius, cardRadius, Path.Direction.CW) }
+        canvas.clipPath(clipPath)
+
+        val alphaPrimary = if (palette.isDark) 78 else 52
+        val alphaSecondary = if (palette.isDark) 44 else 28
+
+        val radial = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cardRect.width() * 0.22f,
+                cardRect.height() * 0.42f,
+                cardRect.width() * 0.72f,
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(leftColor, alphaPrimary),
+                    ColorUtils.setAlphaComponent(rightColor, alphaSecondary),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(cardRect, radial)
+
+        val subtleWash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, cardRect.width(), cardRect.height(),
+                ColorUtils.setAlphaComponent(palette.accent, if (palette.isDark) 26 else 18),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(cardRect, subtleWash)
+        canvas.restoreToCount(saveCount)
+    }
+
+    fun buildAsciiProgressBar(
+        fraction: Float,
+        slots: Int,
+        style: ProgressBarStyle = ProgressBarStyle.BLOCKS
+    ): String {
+        val safeSlots = slots.coerceAtLeast(3)
         val clamped = fraction.coerceIn(0f, 1f)
-        val filled = (clamped * slots).roundToInt().coerceIn(0, slots)
-        return "[" + "█".repeat(filled) + "░".repeat(slots - filled) + "]"
+        val filled = (clamped * safeSlots).roundToInt().coerceIn(0, safeSlots)
+        val body = when (style) {
+            ProgressBarStyle.BLOCKS -> "█".repeat(filled) + "░".repeat(safeSlots - filled)
+            ProgressBarStyle.THIN_LINE -> "━".repeat(filled) + "─".repeat(safeSlots - filled)
+            ProgressBarStyle.DOTS -> "●".repeat(filled) + "○".repeat(safeSlots - filled)
+            ProgressBarStyle.CLI_ARROW -> when {
+                filled == 0 -> ">" + "-".repeat(safeSlots - 1)
+                filled >= safeSlots -> "=".repeat(safeSlots - 1) + ">"
+                else -> "=".repeat(filled - 1) + ">" + "-".repeat(safeSlots - filled)
+            }
+        }
+        return "[$body]"
+    }
+
+    fun formatTimeDisplay(positionMs: Long, durationMs: Long, mode: TimeDisplayMode): String {
+        return when (mode) {
+            TimeDisplayMode.ELAPSED -> formatDuration(positionMs)
+            TimeDisplayMode.REMAINING -> {
+                val rem = (durationMs - positionMs).coerceAtLeast(0L)
+                "-${formatDuration(rem)}"
+            }
+            TimeDisplayMode.PERCENT -> {
+                val pct = if (durationMs > 0L) {
+                    ((positionMs.toFloat() / durationMs.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+                } else 0
+                "$pct%"
+            }
+        }
     }
 
     fun formatDuration(ms: Long): String {

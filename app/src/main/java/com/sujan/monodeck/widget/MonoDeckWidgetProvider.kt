@@ -62,6 +62,10 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 DeckRuntimeStore.manualAppsOverride = true
                 updateAllWidgets(context)
             }
+            ACTION_TOGGLE_INLINE_DOCK -> {
+                DeckRuntimeStore.inlineDockExpanded = !DeckRuntimeStore.inlineDockExpanded
+                updateAllWidgets(context)
+            }
             ACTION_BACK_TO_MEDIA -> {
                 val hasMedia = DeckRuntimeStore.currentMedia != null
                 if (hasMedia && DeckRuntimeStore.manualAppsOverride) {
@@ -87,6 +91,7 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
         const val ACTION_PREV = "com.sujan.monodeck.ACTION_PREV"
         const val ACTION_CYCLE_SESSION = "com.sujan.monodeck.ACTION_CYCLE_SESSION"
         const val ACTION_TOGGLE_APPS = "com.sujan.monodeck.ACTION_TOGGLE_APPS"
+        const val ACTION_TOGGLE_INLINE_DOCK = "com.sujan.monodeck.ACTION_TOGGLE_INLINE_DOCK"
         const val ACTION_BACK_TO_MEDIA = "com.sujan.monodeck.ACTION_BACK_TO_MEDIA"
         const val ACTION_IDLE_TAP = "com.sujan.monodeck.ACTION_IDLE_TAP"
         const val ACTION_REFRESH = "com.sujan.monodeck.ACTION_REFRESH"
@@ -136,8 +141,10 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 130).coerceAtLeast(52)
                 val compact = DeckStateResolver.isCompactLayout(config.layoutMode, minH)
 
+                val inlineExpanded = DeckRuntimeStore.inlineDockExpanded
                 val needApps = mode == ResolvedDeckMode.MUSIC_APPS ||
-                    (mode == ResolvedDeckMode.NOW_PLAYING && !compact && config.playingDockMode != PlayingDockMode.SEPARATE)
+                    (mode == ResolvedDeckMode.NOW_PLAYING && !compact &&
+                        (config.playingDockMode != PlayingDockMode.SEPARATE || (inlineExpanded && config.inlineDockOnTap)))
 
                 val apps = if (needApps) {
                     appRepo.getFastSelectedMusicApps(config, mruMap)
@@ -149,7 +156,8 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     config = config,
                     audioDevice = audioState,
                     compact = compact,
-                    hasApps = apps.isNotEmpty()
+                    hasApps = apps.isNotEmpty(),
+                    inlineDockExpanded = inlineExpanded
                 )
 
                 val bitmap = AsciiWidgetRenderer.render(
@@ -162,7 +170,8 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     media = media,
                     apps = apps,
                     audioDevice = audioState,
-                    hasNotificationAccess = hasAccess
+                    hasNotificationAccess = hasAccess,
+                    inlineDockExpanded = inlineExpanded
                 )
 
                 val views = buildRemoteViews(
@@ -170,6 +179,8 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     mode = mode,
                     compact = compact,
                     showDock = showDock,
+                    inlineDockOnTap = config.inlineDockOnTap,
+                    inlineDockExpanded = inlineExpanded,
                     maxAppsShown = config.maxAppsShown,
                     media = media,
                     apps = apps,
@@ -187,6 +198,8 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             mode: ResolvedDeckMode,
             compact: Boolean,
             showDock: Boolean,
+            inlineDockOnTap: Boolean,
+            inlineDockExpanded: Boolean,
             maxAppsShown: Int,
             media: MediaSnapshot?,
             apps: List<MusicAppInfo>,
@@ -218,17 +231,24 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                             context = context,
                             openAppIntent = openAppIntent,
                             headerLeftIntent = headerLeftIntent,
-                            headerRightIntent = if (audioDevice.isExternalAudioConnected) {
-                                outputSwitcherPendingIntent(context, widgetId * 30 + 8)
-                            } else {
-                                actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2)
+                            headerRightIntent = when {
+                                audioDevice.isExternalAudioConnected -> outputSwitcherPendingIntent(context, widgetId * 30 + 8)
+                                inlineDockExpanded && inlineDockOnTap -> actionIntent(context, ACTION_TOGGLE_INLINE_DOCK, widgetId * 30 + 9)
+                                else -> actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2)
                             },
                             apps = apps.take(maxAppsShown.coerceIn(1, 6)),
                             widgetId = widgetId
                         )
                         else -> RemoteViews(context.packageName, R.layout.widget_playing_full).apply {
                             setOnClickPendingIntent(R.id.btn_open_app_header, headerLeftIntent)
-                            setOnClickPendingIntent(R.id.btn_toggle_apps, actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2))
+                            setOnClickPendingIntent(
+                                R.id.btn_toggle_apps,
+                                if (inlineDockOnTap) {
+                                    actionIntent(context, ACTION_TOGGLE_INLINE_DOCK, widgetId * 30 + 9)
+                                } else {
+                                    actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2)
+                                }
+                            )
                             setOnClickPendingIntent(R.id.btn_open_app, openAppIntent)
                             setOnClickPendingIntent(R.id.btn_prev, actionIntent(context, ACTION_PREV, widgetId * 30 + 4))
                             setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 30 + 5))

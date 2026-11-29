@@ -99,6 +99,7 @@ class MediaSessionRankerTest {
             SessionCandidate(2, "app.dead", PlaybackState.STATE_ERROR, 0L, true, 900L)
         )
         assertEquals(listOf(1, 0), MediaSessionRanker.orderedUsableIndices(candidates, null))
+        assertEquals(listOf(0), MediaSessionRanker.orderedUsableIndices(candidates, null, setOf("app.audiobook")))
         assertEquals("-15s", MediaSessionRanker.parseSeekLabel("Rewind 15 seconds", isForward = false))
         assertEquals("+30s", MediaSessionRanker.parseSeekLabel("Forward 30s", isForward = true))
         assertEquals("↺", MediaSessionRanker.parseSeekLabel("Rewind", isForward = false))

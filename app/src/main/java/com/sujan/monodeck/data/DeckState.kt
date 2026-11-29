@@ -97,9 +97,11 @@ object DeckStateResolver {
         config: DeckConfig,
         audioDevice: AudioDeviceState,
         compact: Boolean,
-        hasApps: Boolean
+        hasApps: Boolean,
+        inlineDockExpanded: Boolean = false
     ): Boolean {
         if (compact || !hasApps) return false
+        if (inlineDockExpanded && config.inlineDockOnTap) return true
         return when (config.playingDockMode) {
             PlayingDockMode.ALWAYS -> true
             PlayingDockMode.ON_HEADPHONES -> audioDevice.isExternalAudioConnected
@@ -117,6 +119,9 @@ object DeckRuntimeStore {
 
     @Volatile
     var manualAppsOverride: Boolean = false
+
+    @Volatile
+    var inlineDockExpanded: Boolean = false
 
     @Volatile
     var isListenerConnected: Boolean = false
