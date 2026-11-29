@@ -34,6 +34,17 @@ object AsciiWidgetRenderer {
         "▂▆█▄"
     )
 
+    fun dockSidePaddingDp(appCount: Int): Int {
+        return when (appCount) {
+            0, 1 -> 44
+            2 -> 38
+            3 -> 24
+            4 -> 16
+            5 -> 12
+            else -> 10
+        }
+    }
+
     fun render(
         context: Context,
         config: DeckConfig,
@@ -284,13 +295,13 @@ object AsciiWidgetRenderer {
         drawCentered(canvas, playLbl, ctrlStart + ctrlColW * 1.5f, ctrlBaselineY, activeCtrlPaint)
         drawCentered(canvas, nextLbl, ctrlStart + ctrlColW * 2.5f, ctrlBaselineY, ctrlPaint)
 
-        val dockApps = apps.take(config.maxAppsShown.coerceAtMost(5))
+        val dockApps = apps.take(config.maxAppsShown.coerceIn(1, 6))
         val dockInteriorTop = dividerLineY + 4f * density
         val dockInteriorBottom = bottomLineY - 4f * density
         val dockInteriorH = (dockInteriorBottom - dockInteriorTop).coerceAtLeast(18f * density)
         val dockCenterY = (dockInteriorTop + dockInteriorBottom) * 0.5f
-        val dockMargin = 14f * density
-        val dockW = w - dockMargin * 2f
+        val dockMargin = dockSidePaddingDp(dockApps.size) * density
+        val dockW = (w - dockMargin * 2f).coerceAtLeast(cellW * 12f)
         val slotW = dockW / dockApps.size.coerceAtLeast(1)
 
         dockApps.forEachIndexed { idx, app ->
@@ -303,13 +314,14 @@ object AsciiWidgetRenderer {
                 cy = dockCenterY,
                 slotW = slotW,
                 slotH = dockInteriorH,
-                textSize = textSize * 0.84f,
+                textSize = if (dockApps.size >= 6) textSize * 0.78f else textSize * 0.84f,
                 cellW = cellW,
                 density = density,
                 style = config.appDisplayStyle,
                 palette = palette,
                 compactDock = true,
-                textFont = textFont
+                textFont = textFont,
+                slotCount = dockApps.size
             )
         }
     }
@@ -635,7 +647,7 @@ object AsciiWidgetRenderer {
         drawFrameBottom(canvas, originX, bottomY, cols, cellW, b, framePaint, palette)
         drawVerticalRails(canvas, originX, topY, bottomY, null, cols, cellW, textSize, b, framePaint, palette)
 
-        val visibleApps = apps.take(config.maxAppsShown.coerceAtMost(4))
+        val visibleApps = apps.take(config.maxAppsShown.coerceIn(1, 6))
         val innerTop = topLineY + 4f * density
         val innerBottom = bottomLineY - 4f * density
         val cy = (innerTop + innerBottom) * 0.5f
@@ -645,8 +657,8 @@ object AsciiWidgetRenderer {
             return
         }
 
-        val sideMargin = 10f * density
-        val usableW = w - sideMargin * 2f
+        val sideMargin = dockSidePaddingDp(visibleApps.size) * density
+        val usableW = (w - sideMargin * 2f).coerceAtLeast(cellW * 12f)
         val slotW = usableW / visibleApps.size
         val slotH = (innerBottom - innerTop).coerceAtLeast(18f * density)
 
@@ -660,13 +672,14 @@ object AsciiWidgetRenderer {
                 cy = cy,
                 slotW = slotW,
                 slotH = slotH,
-                textSize = textSize * 0.86f,
+                textSize = if (visibleApps.size >= 6) textSize * 0.78f else textSize * 0.86f,
                 cellW = cellW,
                 density = density,
                 style = config.appDisplayStyle,
                 palette = palette,
                 compactDock = true,
-                textFont = textFont
+                textFont = textFont,
+                slotCount = visibleApps.size
             )
         }
     }
@@ -685,7 +698,8 @@ object AsciiWidgetRenderer {
         style: AppDisplayStyle,
         palette: DeckPalette,
         compactDock: Boolean,
-        textFont: Typeface
+        textFont: Typeface,
+        slotCount: Int = 4
     ) {
         val iconBmp = if (style != AppDisplayStyle.TEXT_ONLY) {
             AppIconCache.getIconBitmap(context, app.packageName, 96)
@@ -705,9 +719,14 @@ object AsciiWidgetRenderer {
         when (effectiveStyle) {
             AppDisplayStyle.ICON_ONLY,
             AppDisplayStyle.ICON_TINTED -> {
-                val pillPad = 3.5f * density
+                val pillPad = if (slotCount >= 6) 2.5f * density else 3.5f * density
                 val maxIconByHeight = (slotH - pillPad * 2f).coerceAtLeast(14f * density)
-                val iconSize = minOf(maxIconByHeight, slotW * 0.58f, if (compactDock) 23f * density else 30f * density)
+                val maxIconCap = when {
+                    !compactDock -> 30f * density
+                    slotCount >= 6 -> 20.5f * density
+                    else -> 23f * density
+                }
+                val iconSize = minOf(maxIconByHeight, slotW * 0.68f, maxIconCap)
                 drawControlPill(canvas, cx, cy, iconSize + pillPad * 2f, iconSize + pillPad * 2f, density, palette)
                 val rect = RectF(cx - iconSize / 2f, cy - iconSize / 2f, cx + iconSize / 2f, cy + iconSize / 2f)
                 AppIconCache.drawIcon(

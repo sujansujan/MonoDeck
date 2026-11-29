@@ -7,6 +7,60 @@ import android.os.Build
 
 class MusicAppRepository(private val context: Context) {
 
+    /**
+     * Fast path used by widget updates & settings cold start: avoids querying all 200+
+     * installed launcher apps when pinned apps or audio-only categories are sufficient.
+     */
+    fun getFastSelectedMusicApps(
+        config: DeckConfig,
+        mruTimestamps: Map<String, Long> = emptyMap()
+    ): List<MusicAppInfo> {
+        val pm = context.packageManager
+
+        val baseList = if (config.hasCustomizedApps) {
+            config.pinnedPackages.mapNotNull { pkg ->
+                if (pm.getLaunchIntentForPackage(pkg) != null) {
+                    MusicAppInfo(
+                        packageName = pkg,
+                        label = resolveAppLabel(pkg),
+                        isDetectedAudioApp = true
+                    )
+                } else {
+                    null
+                }
+            }
+        } else {
+            val audioPkgs = findAudioAppPackages(pm) + KNOWN_AUDIO_PACKAGES
+            val installed = ArrayList<MusicAppInfo>()
+            for (pkg in audioPkgs) {
+                if (pkg == context.packageName) continue
+                if (pm.getLaunchIntentForPackage(pkg) != null) {
+                    installed.add(
+                        MusicAppInfo(
+                            packageName = pkg,
+                            label = resolveAppLabel(pkg),
+                            isDetectedAudioApp = true
+                        )
+                    )
+                }
+            }
+            installed.sortedWith(
+                compareBy<MusicAppInfo> { app ->
+                    val idx = KNOWN_AUDIO_PACKAGES_ORDER.indexOf(app.packageName)
+                    if (idx >= 0) idx else Int.MAX_VALUE
+                }.thenBy { it.label.lowercase() }
+            )
+        }
+
+        val ordered = if (config.appSortMode == AppSortMode.RECENTLY_USED && mruTimestamps.isNotEmpty()) {
+            baseList.sortedByDescending { mruTimestamps[it.packageName] ?: 0L }
+        } else {
+            baseList
+        }
+
+        return ordered.take(config.maxAppsShown)
+    }
+
     fun getSelectedMusicApps(
         config: DeckConfig,
         mruTimestamps: Map<String, Long> = emptyMap()

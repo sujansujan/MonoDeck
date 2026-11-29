@@ -120,7 +120,6 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             DeckRuntimeStore.audioDevice = audioState
 
             val media = DeckRuntimeStore.currentMedia
-            var cachedAllApps: List<MusicAppInfo>? = null
 
             for (widgetId in appWidgetIds) {
                 // Per-widget independent profile (falls back to global default if uncustomized)
@@ -141,8 +140,7 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                     (mode == ResolvedDeckMode.NOW_PLAYING && !compact && config.playingDockMode != PlayingDockMode.SEPARATE)
 
                 val apps = if (needApps) {
-                    val all = cachedAllApps ?: appRepo.getAllLaunchableApps().also { cachedAllApps = it }
-                    appRepo.sortAndSelectApps(all, config, mruMap)
+                    appRepo.getFastSelectedMusicApps(config, mruMap)
                 } else {
                     emptyList()
                 }
@@ -225,7 +223,7 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                             } else {
                                 actionIntent(context, ACTION_TOGGLE_APPS, widgetId * 30 + 2)
                             },
-                            apps = apps.take(maxAppsShown.coerceAtMost(5)),
+                            apps = apps.take(maxAppsShown.coerceIn(1, 6)),
                             widgetId = widgetId
                         )
                         else -> RemoteViews(context.packageName, R.layout.widget_playing_full).apply {
@@ -277,19 +275,26 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.btn_play_pause, actionIntent(context, ACTION_PLAY_PAUSE, widgetId * 30 + 5))
             views.setOnClickPendingIntent(R.id.btn_next, actionIntent(context, ACTION_NEXT, widgetId * 30 + 6))
 
+            val density = context.resources.displayMetrics.density
+            val sidePadPx = (AsciiWidgetRenderer.dockSidePaddingDp(apps.size) * density).toInt()
+            val bottomPadPx = (7f * density).toInt()
+            views.setViewPadding(R.id.dock_apps_row, sidePadPx, 0, sidePadPx, bottomPadPx)
+
             val slotIds = intArrayOf(
                 R.id.dock_slot_0,
                 R.id.dock_slot_1,
                 R.id.dock_slot_2,
                 R.id.dock_slot_3,
-                R.id.dock_slot_4
+                R.id.dock_slot_4,
+                R.id.dock_slot_5
             )
             val btnIds = intArrayOf(
                 R.id.btn_dock_app_0,
                 R.id.btn_dock_app_1,
                 R.id.btn_dock_app_2,
                 R.id.btn_dock_app_3,
-                R.id.btn_dock_app_4
+                R.id.btn_dock_app_4,
+                R.id.btn_dock_app_5
             )
 
             slotIds.forEachIndexed { idx, slotId ->
@@ -359,8 +364,20 @@ class MonoDeckWidgetProvider : AppWidgetProvider() {
                 }
             )
 
-            val ids = intArrayOf(R.id.btn_app_0, R.id.btn_app_1, R.id.btn_app_2, R.id.btn_app_3)
-            bindAppRow(context, views, ids, apps.take(4), widgetId * 30 + 10)
+            val visible = apps.take(6)
+            val density = context.resources.displayMetrics.density
+            val sidePadPx = (AsciiWidgetRenderer.dockSidePaddingDp(visible.size) * density).toInt()
+            views.setViewPadding(R.id.compact_apps_row, sidePadPx, 0, sidePadPx, 0)
+
+            val ids = intArrayOf(
+                R.id.btn_app_0,
+                R.id.btn_app_1,
+                R.id.btn_app_2,
+                R.id.btn_app_3,
+                R.id.btn_app_4,
+                R.id.btn_app_5
+            )
+            bindAppRow(context, views, ids, visible, widgetId * 30 + 10)
             return views
         }
 

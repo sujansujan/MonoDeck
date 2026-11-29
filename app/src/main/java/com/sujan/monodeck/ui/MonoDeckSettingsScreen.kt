@@ -173,15 +173,25 @@ fun MonoDeckSettingsScreen(
         MonoDeckWidgetProvider.updateAllWidgets(context)
     }
 
+    var selectedApps by remember { mutableStateOf<List<MusicAppInfo>>(emptyList()) }
     var allApps by remember { mutableStateOf<List<MusicAppInfo>>(emptyList()) }
+    var isLoadingAllApps by remember { mutableStateOf(false) }
     var showAppPickerDialog by remember { mutableStateOf(false) }
 
-    var previewTab by remember { mutableStateOf(PreviewTab.PLAYING) }
-    var previewCompact by remember { mutableStateOf(false) }
-    var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Fast startup path (~4ms): resolve ONLY the active music apps instead of scanning 200+ installed apps
+    LaunchedEffect(config.pinnedPackages, config.hasCustomizedApps, config.maxAppsShown, config.appSortMode) {
+        selectedApps = withContext(Dispatchers.IO) {
+            appRepo.getFastSelectedMusicApps(config, prefs.getAppMruMap())
+        }
+    }
 
-    LaunchedEffect(Unit) {
-        allApps = withContext(Dispatchers.IO) { appRepo.getAllLaunchableApps() }
+    // Load full installed app list lazily ONLY when the user opens "Choose Apps"
+    LaunchedEffect(showAppPickerDialog) {
+        if (showAppPickerDialog && allApps.isEmpty() && !isLoadingAllApps) {
+            isLoadingAllApps = true
+            allApps = withContext(Dispatchers.IO) { appRepo.getAllLaunchableApps() }
+            isLoadingAllApps = false
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -206,79 +216,6 @@ fun MonoDeckSettingsScreen(
             hasCustomProfile = true
         }
         MonoDeckWidgetProvider.updateAllWidgets(context)
-    }
-
-    val mruMap = remember(config.appSortMode, allApps) { prefs.getAppMruMap() }
-    val selectedApps = remember(config.pinnedPackages, config.hasCustomizedApps, config.maxAppsShown, config.appSortMode, allApps, mruMap) {
-        if (allApps.isEmpty()) emptyList()
-        else appRepo.sortAndSelectApps(allApps, config, mruMap)
-    }
-
-    val sampleArt = remember { createSampleAlbumArt() }
-
-    LaunchedEffect(config, previewTab, previewCompact, selectedApps, hasNotificationAccess) {
-        val rendered = withContext(Dispatchers.Default) {
-            val effectiveCompact = when (config.layoutMode) {
-                LayoutMode.COMPACT -> true
-                LayoutMode.FULL -> false
-                LayoutMode.AUTO -> previewCompact
-            }
-            val mode = when (previewTab) {
-                PreviewTab.PLAYING -> ResolvedDeckMode.NOW_PLAYING
-                PreviewTab.APPS -> ResolvedDeckMode.MUSIC_APPS
-                PreviewTab.IDLE -> when (config.idleMode) {
-                    IdleMode.ALWAYS_APPS -> ResolvedDeckMode.MUSIC_APPS
-                    IdleMode.MINIMAL_IDLE -> ResolvedDeckMode.IDLE_MINIMAL
-                    IdleMode.STEALTH -> ResolvedDeckMode.IDLE_STEALTH
-                }
-            }
-            val liveMedia = DeckRuntimeStore.currentMedia
-            val demoMedia = liveMedia ?: MediaSnapshot(
-                packageName = "com.spotify.music",
-                appLabel = "Spotify",
-                title = "Midnight City",
-                artist = "M83 · Hurry Up, We're Dreaming",
-                isPlaying = true,
-                positionMs = 134_000L,
-                durationMs = 243_000L,
-                albumArt = sampleArt,
-                playbackSpeed = 1.0f,
-                sessionCount = 2,
-                eqPhase = 1
-            )
-            val previewApps = selectedApps.ifEmpty {
-                listOf(
-                    MusicAppInfo("demo.spotify", "Spotify", true),
-                    MusicAppInfo("demo.ytm", "YT Music", true),
-                    MusicAppInfo("demo.pocket", "Pocket", true),
-                    MusicAppInfo("demo.vlc", "VLC", true)
-                )
-            }
-
-            AsciiWidgetRenderer.render(
-                context = context,
-                config = config,
-                mode = mode,
-                compact = effectiveCompact,
-                widthDp = 320,
-                heightDp = if (effectiveCompact) 66 else 148,
-                media = demoMedia,
-                apps = previewApps,
-                audioDevice = AudioDeviceState(
-                    isExternalAudioConnected = true,
-                    deviceLabel = "BUDS",
-                    batteryLevel = 85
-                ),
-                hasNotificationAccess = hasNotificationAccess
-            ).asImageBitmap()
-        }
-        previewImage = rendered
-    }
-
-    val effectiveCompactPreview = when (config.layoutMode) {
-        LayoutMode.COMPACT -> true
-        LayoutMode.FULL -> false
-        LayoutMode.AUTO -> previewCompact
     }
 
     val scrollState = rememberScrollState()
@@ -383,70 +320,12 @@ fun MonoDeckSettingsScreen(
                 }
             }
 
-            // 1. Live Interactive Preview
-            FlatCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "LIVE WIDGET PREVIEW",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    if (config.layoutMode == LayoutMode.AUTO) {
-                        LightPill(
-                            text = if (previewCompact) "4×1 Compact" else "4×2 Full",
-                            selected = previewCompact,
-                            onClick = { previewCompact = !previewCompact }
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)
-                                )
-                            )
-                        )
-                        .padding(12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val img = previewImage
-                    if (img != null) {
-                        Image(
-                            bitmap = img,
-                            contentDescription = "Live MonoDeck widget preview",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (effectiveCompactPreview) 66.dp else 148.dp)
-                        )
-                    } else {
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (effectiveCompactPreview) 66.dp else 148.dp)
-                        )
-                    }
-                }
-
-                OptionGrid(
-                    items = PreviewTab.entries,
-                    columns = 3,
-                    selected = previewTab,
-                    label = { it.label },
-                    onSelect = { previewTab = it }
-                )
-            }
+            // 1. Live Interactive Preview (isolated recomposition scope so async bitmap render never stutters scrolling)
+            LivePreviewCard(
+                config = config,
+                selectedApps = selectedApps,
+                hasNotificationAccess = hasNotificationAccess
+            )
 
             // 2. Setup & Pin Widget
             FlatCard(
@@ -913,6 +792,7 @@ fun MonoDeckSettingsScreen(
     if (showAppPickerDialog) {
         AppPickerDialog(
             allApps = allApps,
+            isLoading = isLoadingAllApps,
             initialSelected = selectedApps.map { it.packageName },
             onDismiss = { showAppPickerDialog = false },
             onSave = { newPackages ->
@@ -924,6 +804,148 @@ fun MonoDeckSettingsScreen(
                 }
                 showAppPickerDialog = false
             }
+        )
+    }
+}
+
+@Composable
+private fun LivePreviewCard(
+    config: DeckConfig,
+    selectedApps: List<MusicAppInfo>,
+    hasNotificationAccess: Boolean
+) {
+    val context = LocalContext.current
+    var previewTab by remember { mutableStateOf(PreviewTab.PLAYING) }
+    var previewCompact by remember { mutableStateOf(false) }
+    var previewImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    val sampleArt = remember { createSampleAlbumArt() }
+
+    LaunchedEffect(config, previewTab, previewCompact, selectedApps, hasNotificationAccess) {
+        val rendered = withContext(Dispatchers.Default) {
+            val effectiveCompact = when (config.layoutMode) {
+                LayoutMode.COMPACT -> true
+                LayoutMode.FULL -> false
+                LayoutMode.AUTO -> previewCompact
+            }
+            val mode = when (previewTab) {
+                PreviewTab.PLAYING -> ResolvedDeckMode.NOW_PLAYING
+                PreviewTab.APPS -> ResolvedDeckMode.MUSIC_APPS
+                PreviewTab.IDLE -> when (config.idleMode) {
+                    IdleMode.ALWAYS_APPS -> ResolvedDeckMode.MUSIC_APPS
+                    IdleMode.MINIMAL_IDLE -> ResolvedDeckMode.IDLE_MINIMAL
+                    IdleMode.STEALTH -> ResolvedDeckMode.IDLE_STEALTH
+                }
+            }
+            val liveMedia = DeckRuntimeStore.currentMedia
+            val demoMedia = liveMedia ?: MediaSnapshot(
+                packageName = "com.spotify.music",
+                appLabel = "Spotify",
+                title = "Midnight City",
+                artist = "M83 · Hurry Up, We're Dreaming",
+                isPlaying = true,
+                positionMs = 134_000L,
+                durationMs = 243_000L,
+                albumArt = sampleArt,
+                playbackSpeed = 1.0f,
+                sessionCount = 2,
+                eqPhase = 1
+            )
+            val previewApps = selectedApps.ifEmpty {
+                listOf(
+                    MusicAppInfo("demo.spotify", "Spotify", true),
+                    MusicAppInfo("demo.ytm", "YT Music", true),
+                    MusicAppInfo("demo.pocket", "Pocket", true),
+                    MusicAppInfo("demo.vlc", "VLC", true)
+                )
+            }
+
+            AsciiWidgetRenderer.render(
+                context = context,
+                config = config,
+                mode = mode,
+                compact = effectiveCompact,
+                widthDp = 320,
+                heightDp = if (effectiveCompact) 66 else 148,
+                media = demoMedia,
+                apps = previewApps,
+                audioDevice = AudioDeviceState(
+                    isExternalAudioConnected = true,
+                    deviceLabel = "BUDS",
+                    batteryLevel = 85
+                ),
+                hasNotificationAccess = hasNotificationAccess
+            ).asImageBitmap()
+        }
+        previewImage = rendered
+    }
+
+    val effectiveCompactPreview = when (config.layoutMode) {
+        LayoutMode.COMPACT -> true
+        LayoutMode.FULL -> false
+        LayoutMode.AUTO -> previewCompact
+    }
+
+    FlatCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "LIVE WIDGET PREVIEW",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (config.layoutMode == LayoutMode.AUTO) {
+                LightPill(
+                    text = if (previewCompact) "4×1 Compact" else "4×2 Full",
+                    selected = previewCompact,
+                    onClick = { previewCompact = !previewCompact }
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)
+                        )
+                    )
+                )
+                .padding(12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val img = previewImage
+            if (img != null) {
+                Image(
+                    bitmap = img,
+                    contentDescription = "Live MonoDeck widget preview",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (effectiveCompactPreview) 66.dp else 148.dp)
+                )
+            } else {
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (effectiveCompactPreview) 66.dp else 148.dp)
+                )
+            }
+        }
+
+        OptionGrid(
+            items = PreviewTab.entries,
+            columns = 3,
+            selected = previewTab,
+            label = { it.label },
+            onSelect = { previewTab = it }
         )
     }
 }
@@ -1057,6 +1079,7 @@ private fun SwitchRow(
 @Composable
 private fun AppPickerDialog(
     allApps: List<MusicAppInfo>,
+    isLoading: Boolean,
     initialSelected: List<String>,
     onDismiss: () -> Unit,
     onSave: (List<String>) -> Unit
@@ -1091,7 +1114,7 @@ private fun AppPickerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "${selected.size} selected (up to 6 displayed on widget)",
+                    text = if (isLoading) "Scanning installed apps..." else "${selected.size} selected (up to 6 displayed on widget)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
