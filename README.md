@@ -38,7 +38,7 @@
 ### From GitHub Actions (No Local Android SDK Needed)
 1. Open the **Actions** tab in this repository.
 2. Click the latest **Build MonoDeck APK** workflow run.
-3. Download **`MonoDeck-debug-apk`** (ready to sideload directly onto your Android phone!).
+3. Download **`MonoDeck-release-apk`** (`MonoDeck-release.apk` — signed, R8-optimized, and ready to install directly on your Android phone!).
 
 ### Build Locally
 Requires **JDK 17** and Android SDK (API 34):
